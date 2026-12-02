@@ -1,0 +1,18 @@
+# داخل ایمیج لازم نیست: virtualenv و فایل‌های تولیدشده محلی
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+*.egg-info
+logs
+uploads
+*.db
+*.sqlite3
+.env
+.env.*
+!.env.example
+Dockerfile
+.dockerignore

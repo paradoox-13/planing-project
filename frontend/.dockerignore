@@ -1,0 +1,13 @@
+# داخل ایمیج لازم نیست: وابستگی‌های محلی و فایل‌های ساخت روی سیستم میزبان
+# (کپی‌شدن node_modules میزبان روی نصب لینوکسی داخل ایمیج باعث خطای build می‌شود)
+node_modules
+.next
+out
+build
+dist
+npm-debug.log*
+.env
+.env.*
+!.env.example
+Dockerfile
+.dockerignore

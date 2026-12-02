@@ -10,7 +10,8 @@ ENV BACKEND_INTERNAL_URL=$BACKEND_INTERNAL_URL
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build
+# پوشه public ممکن است در مخزن خالی باشد؛ ساخت آن از fail شدن COPY در مرحله runner جلوگیری می‌کند.
+RUN mkdir -p /app/public && npm run build
 
 FROM node:22-alpine AS runner
 WORKDIR /app

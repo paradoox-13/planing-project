@@ -45,14 +45,40 @@ production-planning/
 ## اجرا با Docker
 
 ```bash
+# ۱) فایل محیطی (اختیاری ولی توصیه‌شده؛ بدون آن هم پیش‌فرض‌ها اعمال می‌شوند)
 cp .env.example .env
-docker compose up -d --build
-docker compose exec backend alembic upgrade head
+
+# ۲) ساخت و بالا آوردن؛ منتظر سالم شدن سرویس‌ها می‌ماند
+docker compose up -d --build --wait
+
+# ۳) درج داده نمونه (یک‌بار)
+docker compose run --rm seed
 ```
 
 - Frontend: `http://localhost:3000`
 - API: `http://localhost:8000/api/v1/health`
 - از طریق Nginx: `http://localhost:8080`
+
+مهاجرت‌های دیتابیس به‌صورت خودکار توسط `backend/docker-entrypoint.sh` اجرا می‌شوند؛ نیازی به
+`docker compose exec backend alembic upgrade head` نیست (این دستور روی کانتینر در حال ری‌استارت هم خطا می‌دهد).
+
+بررسی سلامت استقرار:
+
+```bash
+docker compose ps                       # همه سرویس‌ها Up (healthy) باشند
+docker compose logs --tail=50 backend   # اگر بک‌اند بالا نیامد، علت اینجاست
+curl -s localhost:8000/api/v1/health    # {"status":"ok", ...}
+curl -sI localhost:3000/dashboard       # HTTP/1.1 200
+```
+
+اگر سرویسی بالا نیامد:
+
+1. `docker compose ps` را ببینید؛ اگر `frontend` یا `backend` در حالت `Restarting` است،
+   `docker compose logs backend` یا `docker compose logs frontend` علت واقعی را نشان می‌دهد.
+2. اگر بک‌اند پیام «دیتابیس در دسترس نیست» داد، یعنی `POSTGRES_USER`/`POSTGRES_PASSWORD` در `.env`
+   با `DATABASE_URL` هم‌خوان نیست یا volume قدیمی با رمز قبلی ساخته شده است:
+   `docker compose down -v` و سپس دوباره `up`.
+3. اگر پس از تغییر `.env` باز هم خطا بود، volume دیتابیس رمز اولیه را نگه می‌دارد؛ `-v` لازم است.
 
 ## اجرا در محیط توسعه (بدون Docker)
 

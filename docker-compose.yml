@@ -39,10 +39,17 @@ services:
       dockerfile: ../docker/backend.Dockerfile
     container_name: pps-backend
     restart: unless-stopped
-    env_file: .env
+    # متغیرها از فایل .env در ریشه پروژه خوانده می‌شوند (Compose خودش آن را می‌خواند).
+    # عمداً از env_file استفاده نمی‌کنیم تا نبودن .env باعث خطای کامل نشدن استقرار نشود.
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://pps:pps@postgres:5432/pps}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      APP_ENV: ${APP_ENV:-development}
+      SECRET_KEY: ${SECRET_KEY:-dev-only-change-me}
+      DEMO_MODE: ${DEMO_MODE:-false}
+      SAMPLE_DATA: ${SAMPLE_DATA:-true}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:8080}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TZ: ${TIMEZONE:-Asia/Tehran}
     volumes:
       - ./backend:/app
@@ -55,8 +62,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    # مهاجرت‌ها پیش از بالا آمدن API اجرا می‌شوند تا نصب تازه بدون مرحله دستی کار کند.
-    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    # entrypoint ایمیج: انتظار برای دیتابیس → alembic upgrade head → uvicorn
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
   # درج داده نمونه: docker compose run --rm seed
   seed:
@@ -64,9 +71,10 @@ services:
       context: ./backend
       dockerfile: ../docker/backend.Dockerfile
     profiles: ["tools"]
-    env_file: .env
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://pps:pps@postgres:5432/pps}
+      APP_ENV: ${APP_ENV:-development}
+      DEMO_MODE: ${DEMO_MODE:-false}
       SAMPLE_DATA: ${SAMPLE_DATA:-true}
       TZ: ${TIMEZONE:-Asia/Tehran}
     volumes:
@@ -74,7 +82,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    command: ["sh", "-c", "alembic upgrade head && python -m app.demo.seed"]
+    command: ["python", "-m", "app.demo.seed"]
 
   celery-worker:
     build:
@@ -82,10 +90,12 @@ services:
       dockerfile: ../docker/backend.Dockerfile
     container_name: pps-celery-worker
     restart: unless-stopped
-    env_file: .env
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://pps:pps@postgres:5432/pps}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      APP_ENV: ${APP_ENV:-development}
+      DEMO_MODE: ${DEMO_MODE:-false}
+      SAMPLE_DATA: ${SAMPLE_DATA:-true}
       TZ: ${TIMEZONE:-Asia/Tehran}
     volumes:
       - ./backend:/app
@@ -110,7 +120,14 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/dashboard || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
 
   nginx:
     image: nginx:1.27-alpine
@@ -121,8 +138,10 @@ services:
     ports:
       - "8080:80"
     depends_on:
-      - frontend
-      - backend
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_started
 
 volumes:
   postgres-data:

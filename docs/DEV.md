@@ -8,13 +8,18 @@
 ## اجرای سریع با Docker
 
 ```bash
-cp .env.example .env
-docker compose up -d --build
-docker compose exec backend alembic upgrade head
+cp .env.example .env                 # اختیاری؛ بدون آن هم پیش‌فرض‌ها اعمال می‌شوند
+docker compose up -d --build --wait  # مهاجرت دیتابیس خودکار انجام می‌شود
+docker compose run --rm seed         # داده نمونه کامل (یک‌بار)
 # داشبورد:        http://localhost:3000/dashboard
 # API docs:       http://localhost:8000/api/docs
 # از طریق Nginx:  http://localhost:8080
 ```
+
+`backend` با `backend/docker-entrypoint.sh` بالا می‌آید: تا پاسخ‌دادن PostgreSQL صبر می‌کند،
+`alembic upgrade head` را اجرا می‌کند و سپس uvicorn را اجرا می‌کند؛ بنابراین هیچ مرحله دستی
+و هیچ ری‌استارت بی‌پایانی لازم نیست. اگر سرویسی بالا نیامد، `docker compose logs <service>`
+علت دقیق را چاپ می‌کند.
 
 ## اجرای محلی (توسعه)
 
