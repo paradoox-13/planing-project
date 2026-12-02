@@ -1,0 +1,115 @@
+# Production Planning System (PPS)
+
+سامانه تحت وب برنامه‌ریزی تولید کارخانه قطعات خودرو.
+
+این مخزن در **فاز صفر/یک** است: ساختار Monorepo، دیتابیس، اسکلت Backend، اسکلت Frontend و داشبورد مدیریتی با داده آزمایشی مستقل. ماژول‌های اطلاعات پایه، مسیر تولید، موجودی و موتور برنامه‌ریزی به‌صورت مرحله‌ای و پس از تأیید ساختار و طراحی اضافه می‌شوند.
+
+## پشته فنی
+
+| لایه | فناوری |
+|---|---|
+| Frontend | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, Apache ECharts, TanStack Query/Table |
+| Backend | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2 |
+| Database | PostgreSQL 16 (Alembic برای مهاجرت) |
+| Optimization | Google OR-Tools CP-SAT (فاز ۴) |
+| Background | Celery + Redis |
+| Deployment | Docker, Docker Compose, Nginx |
+
+معماری: **Modular Monolith** — بک‌اند یکپارچه با ماژول‌های مستقل؛ هیچ منطق تجاری مهمی در Frontend پیاده‌سازی نمی‌شود.
+
+## ساختار
+
+```text
+production-planning/
+├── frontend/            # Next.js App Router + RTL
+├── backend/             # FastAPI + SQLAlchemy + Alembic
+│   └── app/
+│       ├── api/         # لایه HTTP
+│       ├── core/        # تنظیمات، اتصال دیتابیس، لاگ
+│       ├── models/      # مدل‌های دیتابیس
+│       ├── schemas/     # Pydantic
+│       ├── repositories/# دسترسی داده
+│       ├── services/    # منطق تجاری
+│       ├── production/  # فرمول‌های تولید و ظرفیت
+│       ├── scheduling/  # موتور برنامه‌ریزی (فاز ۴)
+│       ├── demo/        # داده آزمایشی، کاملاً جدا از داده واقعی
+│       └── tasks/       # Celery
+├── docker/              # Dockerfile ها
+├── nginx/
+├── docs/
+├── scripts/
+├── docker-compose.yml
+└── .env.example
+```
+
+## اجرا با Docker
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+docker compose exec backend alembic upgrade head
+```
+
+- Frontend: `http://localhost:3000`
+- API: `http://localhost:8000/api/v1/health`
+- از طریق Nginx: `http://localhost:8080`
+
+## اجرا در محیط توسعه (بدون Docker)
+
+Backend:
+
+```bash
+cd backend
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+در حالت توسعه، Frontend درخواست‌های `/api/backend/*` را به بک‌اند پروکسی می‌کند (`BACKEND_INTERNAL_URL`)، بنابراین مرورگر فقط با یک Origin کار می‌کند.
+
+## داده نمونه (اجرای کامل سامانه برای ارائه)
+
+`backend/app/demo/seed.py` همه جدول‌های سامانه را با داده نمونه پر می‌کند تا پروژه بدون هیچ ورود دستی، کامل بالا بیاید و قابل ارائه باشد. داده‌ها به تاریخ اجرا لنگر می‌خورند (۸ روز گذشته تا ۵ روز آینده) و برای هر روز deterministic هستند.
+
+```bash
+# با Docker (پیشنهادی)
+docker compose up -d --build
+docker compose run --rm seed
+# یا محلی
+cd backend && alembic upgrade head && .venv/bin/python -m app.demo.seed
+
+# شمارش ردیف‌ها و پاک‌سازی
+python -m app.demo.seed --check
+python -m app.demo.seed --purge
+```
+
+پوشش داده نمونه: محصولات و قطعات (نهایی/نیمه‌ساخته/فلزی/مواد اولیه)، کامپاند، خطوط، ۲۱ دستگاه با تمام وضعیت‌ها، قالب‌ها، ماتریس سازگاری، قابلیت‌های تولید (تأییدشده/تأییدنشده)، سفارش‌ها با همه اولویت‌ها و وضعیت‌ها و سفارش چندقلمی، مسیرهای تولید نسخه‌دار با مراحل اختیاری/موازی/جایگزین، وابستگی و ورودی عملیات، انبارها و گردش موجودی، رسید مواد، ImportBatch، تقویم کاری، شیفت‌ها و حضور اپراتور، تعمیرات، ماتریس تعویض، ۹ برنامه در همه وضعیت‌ها، عملیات زمان‌بندی‌شده، رویداد تعویض، PlanningJob، عملکرد واقعی، ضایعات، بازرسی کیفیت، کاربران، تنظیمات و AuditLog.
+
+جمع‌بندی دقیق حالت‌های پوشش‌داده‌شده در [docs/SAMPLE_DATA.md](docs/SAMPLE_DATA.md) آمده است.
+
+### حالت‌های داده
+
+| حالت | تنظیم | منبع داشبورد |
+|---|---|---|
+| داده نمونه در دیتابیس | `DEMO_MODE=false` (پیش‌فرض) + اجرای seed | جدول‌های واقعی، برچسب «داده نمونه» |
+| داده آزمایشی در حافظه | `DEMO_MODE=true` | `app/demo/demo_data.py`، برچسب «داده آزمایشی» |
+| داده واقعی کارخانه | `DEMO_MODE=false` و بدون seed | جدول‌های واقعی، برچسب «داده زنده» |
+
+- `SAMPLE_DATA=true` فقط اجازه اجرای اسکریپت seed را می‌دهد و در `APP_ENV=production` ممنوع است.
+- داده نمونه در جدول‌هایی که ستون `is_demo` دارند با همان پرچم ذخیره می‌شود و پاسخ API مقدار `data_source` را برمی‌گرداند.
+
+## وضیعت فازها
+
+فهرست کامل فازها، تحویل‌شدنی‌ها و وضعیت فعلی در [docs/PHASES.md](docs/PHASES.md) و معماری در [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) آمده است.
+
+## هشدار مهم
+
+تا زمانی که موتور برنامه‌ریزی از نظر محدودیت‌ها اعتبارسنجی نشده است، هیچ خروجی برنامه‌ریزی نباید به‌عنوان «برنامه قطعی کارخانه» معرفی یا ابلاغ شود.
