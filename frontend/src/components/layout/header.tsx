@@ -5,18 +5,11 @@ import { usePathname } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/components/providers/theme-provider";
-import { NAV_GROUPS } from "@/lib/navigation";
+import { matchNavItem } from "@/lib/navigation";
 
 function usePageTitle() {
   const pathname = usePathname();
-  for (const group of NAV_GROUPS) {
-    for (const item of group.items) {
-      if (item.href && pathname.startsWith(item.href)) {
-        return { group: group.title, title: item.label };
-      }
-    }
-  }
-  return { group: "سامانه", title: "داشبورد" };
+  return matchNavItem(pathname) ?? { group: "سامانه", title: "داشبورد" };
 }
 
 export function Header({ onMenuClick }: { onMenuClick: () => void }) {
@@ -45,7 +38,7 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
         <input
           type="search"
           disabled
-          placeholder="جست‌وجوی سراسری (فاز ۲)"
+          placeholder="جست‌وجوی سراسری (فاز ۵)"
           className="h-9 w-full cursor-not-allowed rounded-lg border border-border bg-muted/60 pr-9 pl-3 text-xs text-muted-foreground placeholder:text-muted-foreground/70"
         />
       </div>

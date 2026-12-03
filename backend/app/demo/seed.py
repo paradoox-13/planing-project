@@ -406,10 +406,62 @@ def _count_rows(session: Session) -> dict[str, int]:
 
 
 # --------------------------------------------------------------------------- پاک‌سازی
-def purge() -> int:
-    """حذف کامل داده‌ها با ترتیب صحیح وابستگی‌های کلید خارجی."""
+# جدول‌هایی که ستون is_demo دارند؛ مبنای تشخیص «داده واقعی» همین‌ها هستند.
+DEMO_FLAGGED_MODELS = (
+    Product,
+    Compound,
+    ProductionLine,
+    Machine,
+    Mold,
+    ProductionOrder,
+    InventoryLocation,
+    ProductionPlan,
+)
+
+
+def _count_real_rows(session: Session) -> int:
+    total = 0
+    for model in DEMO_FLAGGED_MODELS:
+        column = model.__table__.columns["is_demo"]
+        total += int(
+            session.scalar(select(func.count()).select_from(model).where(column.is_(False))) or 0
+        )
+    return total
+
+
+def count_real_rows() -> int:
+    """تعداد رکوردهای واقعی (is_demo=False) در جدول‌های پایه."""
+    with SessionLocal() as session:
+        return _count_real_rows(session)
+
+
+def count_sample_rows() -> int:
+    """تعداد رکوردهای نمونه (is_demo=True) در جدول‌های پایه."""
+    total = 0
+    with SessionLocal() as session:
+        for model in DEMO_FLAGGED_MODELS:
+            column = model.__table__.columns["is_demo"]
+            total += int(
+                session.scalar(select(func.count()).select_from(model).where(column.is_(True))) or 0
+            )
+    return total
+
+
+def purge(force: bool = False) -> int:
+    """حذف کامل داده‌ها با ترتیب صحیح وابستگی‌های کلید خارجی.
+
+    اگر داده واقعی وجود داشته باشد و ``force`` نباشد، عمل انجام نمی‌شود تا
+    داده ورودی کاربر از دست نرود.
+    """
     removed = 0
     with SessionLocal() as session:
+        if not force:
+            real = _count_real_rows(session)
+            if real:
+                raise RuntimeError(
+                    f"پایگاه داده شامل {real} رکورد واقعی است. برای جلوگیری از حذف داده واقعی، "
+                    "پاک‌سازی انجام نشد. ابتدا داده واقعی را حذف کنید یا از --force استفاده کنید."
+                )
         # ارجاع خودی نسخه‌های برنامه باید پیش از حذف باز شود (SQLite FK فوری است).
         session.execute(update(ProductionPlan).values(based_on_plan_id=None))
         for table in reversed(Base.metadata.sorted_tables):
@@ -1559,6 +1611,38 @@ def _seed_planning(session: Session, ctx: dict) -> None:
         notes="سفارش مشتری لغو شد",
     )
 
+    # پوشش قطعی دو حالت وابسته به زمان: «ابلاغ‌شده» و «در حال اجرا».
+    # این دو عملیات عمداً مستقل از ساعت اجرای اسکریپت ساخته می‌شوند تا داده نمونه
+    # در هر ساعت شبانه‌روز همه وضعیت‌های عملیات را داشته باشد.
+    released_day = _shift_day(today, 1)
+    while not _is_working_day(released_day):
+        released_day = _shift_day(released_day, 1)
+
+    add_operation(
+        day=released_day,
+        start_hour=6,
+        duration_minutes=180,
+        machine=machines["P01"],
+        stage=stages["ST-POLYMER"],
+        product_code="FG-1101",
+        status=OperationStatus.RELEASED,
+        mold=molds["MT-101"],
+        compound=compounds["CMP-01"],
+        notes="برنامه ابلاغ‌شده روز کاری بعد",
+    )
+    add_operation(
+        day=today,
+        start_hour=max(now.hour - 1, 0),
+        duration_minutes=240,
+        machine=machines["P02"],
+        stage=stages["ST-POLYMER"],
+        product_code="FG-1102",
+        status=OperationStatus.IN_PROGRESS,
+        mold=molds["MT-102"],
+        compound=compounds["CMP-03"],
+        notes="در حال اجرا در شیفت جاری",
+    )
+
     session.flush()
 
     # رویداد تعویض برای عملیات‌های دارای زمان تنظیم
@@ -1945,7 +2029,14 @@ def seed() -> dict[str, int]:
     today = datetime.now(UTC).date()
     rng = random.Random(f"pps-sample-{today.isoformat()}")
 
-    removed = purge()
+    real = count_real_rows()
+    if real:
+        raise RuntimeError(
+            f"در پایگاه داده {real} رکورد واقعی ثبت شده است؛ داده نمونه با داده واقعی مخلوط نمی‌شود. "
+            "برای بارگذاری نمونه، ابتدا داده واقعی را از همان صفحه‌ها حذف کنید."
+        )
+
+    removed = purge(force=True)
     if removed:
         print(f"داده قبلی پاک شد ({removed} ردیف).")
 
@@ -2004,7 +2095,10 @@ def main() -> None:
         return
 
     if args.purge:
-        removed = purge()
+        try:
+            removed = purge(force=args.force)
+        except RuntimeError as error:
+            raise SystemExit(str(error)) from error
         print(f"داده نمونه حذف شد ({removed} ردیف).")
         return
 

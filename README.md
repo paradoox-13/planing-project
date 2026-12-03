@@ -132,6 +132,37 @@ python -m app.demo.seed --purge
 - `SAMPLE_DATA=true` فقط اجازه اجرای اسکریپت seed را می‌دهد و در `APP_ENV=production` ممنوع است.
 - داده نمونه در جدول‌هایی که ستون `is_demo` دارند با همان پرچم ذخیره می‌شود و پاسخ API مقدار `data_source` را برمی‌گرداند.
 
+### انتخاب حالت داده از خود برنامه
+
+در صفحه **ورود داده و راه‌اندازی** (`/imports`) دو دکمه وجود دارد:
+
+| دکمه | نتیجه |
+|---|---|
+| بارگذاری داده نمونه | پاک‌سازی و درج کامل داده نمونه (داشبورد برچسب «داده نمونه» می‌گیرد) |
+| پاک‌سازی نمونه و شروع داده واقعی | پایگاه داده خالی می‌شود تا داده واقعی را دستی یا با اکسل وارد کنید |
+
+داده نمونه و داده واقعی با هم مخلوط نمی‌شوند: اگر رکورد واقعی (`is_demo=false`) وجود داشته باشد، سرور بارگذاری/پاک‌سازی نمونه را با خطای ۴۰۹ رد می‌کند تا داده ورودی از دست نرود.
+
+## اطلاعات پایه و موجودی (فاز ۲ و ۳)
+
+| بخش | مسیر UI | موجودیت |
+|---|---|---|
+| اطلاعات پایه | `/base-data` | فهرست و شمارش همه موجودیت‌ها |
+| محصولات و قطعات | `/base-data/products` | `products` |
+| سفارشات | `/base-data/orders` | `production_orders` |
+| خطوط و پرس‌ها | `/base-data/lines`, `/base-data/machines` | `production_lines`, `machines` |
+| قالب‌ها و روابط پرس/قالب | `/base-data/molds`, `/base-data/compatibilities` | `molds`, `mold_machine_compatibility` |
+| کامپاند و مواد اولیه | `/base-data/compounds` | `compounds` |
+| قابلیت‌های تولید | `/base-data/capabilities` | `production_capabilities` |
+| مسیر تولید گرافی | `/base-data/routes` | `product_routes`, `route_operations`, `operation_dependencies`, `operation_inputs` |
+| موجودی | `/inventory`, `/inventory/transactions`, `/inventory/wip` | `inventory_balances`, `inventory_transactions`, `material_receipts` |
+| ورود اکسل | `/imports` | `import_batches` |
+
+- همه موجودیت‌ها **افزودن، ویرایش و حذف** دارند (حذف نرم برای نگه‌داشتن سابقه).
+- موجودی فقط از طریق تراکنش تغییر می‌کند و موجودی منفی رد می‌شود.
+- همون‌طور که خواسته شده، مبنای کار همان داده نمونه‌ای است که seed می‌سازد؛ هر رکورد قابل ویرایش است.
+- جزئیات API و قالب فایل اکسل: [docs/BASE_DATA.md](docs/BASE_DATA.md)
+
 ## وضیعت فازها
 
 فهرست کامل فازها، تحویل‌شدنی‌ها و وضعیت فعلی در [docs/PHASES.md](docs/PHASES.md) و معماری در [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) آمده است.

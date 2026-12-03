@@ -1,7 +1,9 @@
+import json
 from functools import lru_cache
+from typing import Annotated
 
 from pydantic import field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -29,7 +31,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://pps:pps@localhost:5432/pps"
     redis_url: str = "redis://localhost:6379/0"
 
-    cors_origins: list[str] = [
+    # هر دو شکل پذیرفته می‌شود:
+    #   CORS_ORIGINS=["*"]
+    #   CORS_ORIGINS=http://localhost:3000,http://localhost:8080
+    cors_origins: Annotated[list[str], NoDecode] = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://localhost:8080",
@@ -39,9 +44,20 @@ class Settings(BaseSettings):
 
     @field_validator("cors_origins", mode="before")
     @classmethod
-    def _split_origins(cls, value: object) -> object:
+    def _parse_origins(cls, value: object) -> object:
         if isinstance(value, str):
-            return [item.strip() for item in value.split(",") if item.strip()]
+            raw = value.strip()
+            if raw.startswith("["):
+                try:
+                    parsed = json.loads(raw)
+                except json.JSONDecodeError as exc:  # pragma: no cover - خطای تنظیمات
+                    raise ValueError(
+                        'CORS_ORIGINS باید آرایه JSON مثل ["*"] یا فهرست جدا شده با کاما باشد'
+                    ) from exc
+                if not isinstance(parsed, list):
+                    raise ValueError('CORS_ORIGINS باید آرایه JSON باشد، مثل ["*"]')
+                return [str(item).strip() for item in parsed if str(item).strip()]
+            return [item.strip() for item in raw.split(",") if item.strip()]
         return value
 
     @model_validator(mode="after")

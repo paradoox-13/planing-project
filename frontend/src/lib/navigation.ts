@@ -3,15 +3,18 @@ import {
   ArrowLeftRight,
   ArrowUpFromLine,
   BarChart3,
+  Boxes,
   CalendarDays,
   CalendarRange,
   CircleGauge,
   ClipboardCheck,
   ClipboardList,
   Factory,
+  FileSpreadsheet,
   GitBranch,
   Layers,
   LayoutDashboard,
+  LayoutList,
   Package,
   PackageSearch,
   PlayCircle,
@@ -47,25 +50,30 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     title: "اطلاعات پایه",
     items: [
-      { label: "محصولات", icon: Package, disabled: true },
-      { label: "سفارشات تولید", icon: ClipboardList, disabled: true },
-      { label: "خطوط تولید", icon: Layers, disabled: true },
-      { label: "پرس‌ها و ماشین‌آلات", icon: Factory, disabled: true },
-      { label: "قالب‌ها", icon: PackageSearch, disabled: true },
-      { label: "کامپاند و مواد اولیه", icon: SlidersHorizontal, disabled: true },
-      { label: "روابط پرس و قالب", icon: ArrowLeftRight, disabled: true },
-      { label: "روابط قطعات ورودی", icon: GitBranch, disabled: true },
-      { label: "مسیر تولید محصولات", icon: GitBranch, disabled: true },
+      { label: "فهرست اطلاعات پایه", href: "/base-data", icon: LayoutList },
+      { label: "محصولات", href: "/base-data/products", icon: Package },
+      { label: "سفارشات تولید", href: "/base-data/orders", icon: ClipboardList },
+      { label: "خطوط تولید", href: "/base-data/lines", icon: Layers },
+      { label: "پرس‌ها و ماشین‌آلات", href: "/base-data/machines", icon: Factory },
+      { label: "قالب‌ها", href: "/base-data/molds", icon: PackageSearch },
+      { label: "کامپاند و مواد اولیه", href: "/base-data/compounds", icon: SlidersHorizontal },
+      { label: "مراحل تولید", href: "/base-data/stages", icon: Boxes },
+      { label: "روابط پرس و قالب", href: "/base-data/compatibilities", icon: ArrowLeftRight },
+      { label: "قابلیت‌های تولید", href: "/base-data/capabilities", icon: BarChart3 },
+      { label: "مسیر تولید محصولات", href: "/base-data/routes", icon: GitBranch },
+      { label: "عملیات مسیر", href: "/base-data/route-operations", icon: GitBranch },
+      { label: "روابط قطعات ورودی", href: "/base-data/inputs", icon: GitBranch },
+      { label: "محل‌های نگهداری", href: "/base-data/locations", icon: Warehouse },
       { label: "ماتریس تعویض", icon: Timer, disabled: true },
-      { label: "محل‌های نگهداری", icon: Warehouse, disabled: true },
+      { label: "ورود داده از اکسل", href: "/imports", icon: FileSpreadsheet },
     ],
   },
   {
     title: "موجودی",
     items: [
-      { label: "موجودی لحظه‌ای", icon: Scale, disabled: true },
-      { label: "گردش و انتقال مواد", icon: ArrowUpFromLine, disabled: true },
-      { label: "موجودی در جریان تولید", icon: CircleGauge, disabled: true },
+      { label: "موجودی لحظه‌ای", href: "/inventory", icon: Scale },
+      { label: "گردش و انتقال مواد", href: "/inventory/transactions", icon: ArrowUpFromLine },
+      { label: "موجودی در جریان تولید", href: "/inventory/wip", icon: CircleGauge },
     ],
   },
   {
@@ -101,3 +109,18 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
 ];
+
+/** طولانی‌ترین مسیر منطبق، تا زیرمسیرها عنوان درست بگیرند. */
+export function matchNavItem(pathname: string): { group: string; title: string } | null {
+  let best: { group: string; title: string; length: number } | null = null;
+  for (const group of NAV_GROUPS) {
+    for (const item of group.items) {
+      if (!item.href) continue;
+      const matches = pathname === item.href || pathname.startsWith(`${item.href}/`);
+      if (matches && (best === null || item.href.length > best.length)) {
+        best = { group: group.title, title: item.label, length: item.href.length };
+      }
+    }
+  }
+  return best ? { group: best.group, title: best.title } : null;
+}

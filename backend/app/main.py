@@ -21,10 +21,14 @@ app = FastAPI(
     description="سامانه برنامه‌ریزی تولید کارخانه قطعات خودرو",
 )
 
+# `*` یعنی همه مبداها مجاز باشند. در این حالت مرورگر اجازه ارسال
+# کوکی/اعتبارنامه را نمی‌دهد، بنابراین allow_credentials باید False باشد.
+_allow_all_origins = "*" in settings.cors_origins
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    allow_credentials=True,
+    allow_origins=["*"] if _allow_all_origins else settings.cors_origins,
+    allow_credentials=not _allow_all_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )

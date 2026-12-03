@@ -106,7 +106,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
             <Activity className="size-4 text-success" />
             <div className="leading-tight">
               <p className="text-[11px] font-medium text-foreground">وضعیت سامانه</p>
-              <p className="text-[10px] text-muted-foreground">فاز ۱ — اسکلت و داشبورد</p>
+              <p className="text-[10px] text-muted-foreground">فاز ۲ و ۳ — اطلاعات پایه و موجودی</p>
             </div>
           </div>
         </div>

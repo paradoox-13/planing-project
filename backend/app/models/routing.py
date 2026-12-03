@@ -41,6 +41,8 @@ class ProcessStage(UUIDPrimaryKeyMixin, TimestampMixin, AuditUserMixin, SoftDele
     )
     notes: Mapped[str | None] = mapped_column(Text)
 
+    default_line: Mapped["ProductionLine | None"] = relationship()  # noqa: F821
+
 
 class ProductRoute(UUIDPrimaryKeyMixin, TimestampMixin, AuditUserMixin, SoftDeleteMixin, Base):
     """نسخه مسیر تولید هر محصول."""
@@ -59,6 +61,7 @@ class ProductRoute(UUIDPrimaryKeyMixin, TimestampMixin, AuditUserMixin, SoftDele
     operations: Mapped[list["RouteOperation"]] = relationship(
         back_populates="route", cascade="all, delete-orphan", order_by="RouteOperation.sequence"
     )
+    product: Mapped["Product"] = relationship()  # noqa: F821
 
     __table_args__ = (UniqueConstraint("product_id", "code", "version", name="uq_route_product_code"),)
 
@@ -112,6 +115,11 @@ class OperationDependency(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     transfer_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text)
 
+    operation: Mapped["RouteOperation"] = relationship(foreign_keys=[operation_id])
+    depends_on_operation: Mapped["RouteOperation"] = relationship(
+        foreign_keys=[depends_on_operation_id]
+    )
+
     __table_args__ = (
         CheckConstraint(
             "operation_id <> depends_on_operation_id", name="dependency_no_self_loop"
@@ -144,6 +152,14 @@ class OperationInput(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # ورودی‌های جایگزین با alternative_group مشترک گروه‌بندی می‌شوند و با الزامی‌ها جمع نمی‌شوند.
     alternative_group: Mapped[str | None] = mapped_column(String(64), index=True)
     notes: Mapped[str | None] = mapped_column(Text)
+
+    operation: Mapped["RouteOperation"] = relationship()
+    input_product: Mapped["Product | None"] = relationship(  # noqa: F821
+        foreign_keys=[input_product_id]
+    )
+    input_compound: Mapped["Compound | None"] = relationship(  # noqa: F821
+        foreign_keys=[input_compound_id]
+    )
 
     __table_args__ = (
         CheckConstraint("quantity_per_unit > 0", name="input_quantity_positive"),

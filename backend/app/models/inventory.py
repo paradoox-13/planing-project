@@ -48,6 +48,8 @@ class InventoryLocation(UUIDPrimaryKeyMixin, TimestampMixin, AuditUserMixin, Sof
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     notes: Mapped[str | None] = mapped_column(Text)
 
+    line: Mapped["ProductionLine | None"] = relationship()  # noqa: F821
+
 
 class InventoryBalance(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """مانده موجودی برای هر (محل نگهداری، قلم). از تراکنش‌ها بازسازی‌پذیر است."""
@@ -73,6 +75,8 @@ class InventoryBalance(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     last_movement_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     location: Mapped[InventoryLocation] = relationship()
+    product: Mapped["Product | None"] = relationship()  # noqa: F821
+    compound: Mapped["Compound | None"] = relationship()  # noqa: F821
 
     @property
     def available_quantity(self) -> Decimal:
@@ -122,6 +126,11 @@ class InventoryTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     recorded_by: Mapped[str | None] = mapped_column(String(128))
     notes: Mapped[str | None] = mapped_column(Text)
 
+    from_location: Mapped[InventoryLocation | None] = relationship(
+        foreign_keys=[from_location_id]
+    )
+    to_location: Mapped[InventoryLocation | None] = relationship(foreign_keys=[to_location_id])
+
     __table_args__ = (
         CheckConstraint("quantity > 0", name="transaction_quantity_positive"),
     )
@@ -148,6 +157,10 @@ class MaterialReceipt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     supplier: Mapped[str | None] = mapped_column(String(255))
     notes: Mapped[str | None] = mapped_column(Text)
+
+    location: Mapped[InventoryLocation | None] = relationship()
+    product: Mapped["Product | None"] = relationship()  # noqa: F821
+    compound: Mapped["Compound | None"] = relationship()  # noqa: F821
 
     __table_args__ = (CheckConstraint("quantity > 0", name="receipt_quantity_positive"),)
 

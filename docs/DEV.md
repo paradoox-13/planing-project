@@ -75,6 +75,21 @@ cd backend && DEMO_MODE=true .venv/bin/uvicorn app.main:app --port 8000
 cd backend && .venv/bin/python -m pytest tests/test_sample_data.py
 ```
 
+## اطلاعات پایه و موجودی (فاز ۲ و ۳)
+
+```bash
+# صفحه‌ها
+# /base-data                 فهرست موجودیت‌ها
+# /base-data/products        CRUD هر موجودیت (همین الگو برای بقیه)
+# /imports                    ورود اکسل + انتخاب حالت داده
+# /inventory                 موجودی لحظه‌ای، /inventory/transactions، /inventory/wip
+
+# تست‌های این فاز
+cd backend && .venv/bin/python -m pytest tests/test_base_data.py
+```
+
+توجه: `python -m app.demo.seed --purge` اگر داده واقعی وجود داشته باشد متوقف می‌شود؛ برای پاک‌سازی اجباری `--force` بدهید.
+
 ## تست
 
 ```bash
