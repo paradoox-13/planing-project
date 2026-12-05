@@ -680,10 +680,12 @@ SHIFTS = ResourceSpec(
         "الگوی شیفت‌های کارخانه با ساعت شروع/پایان، استراحت، روزهای کاری و تعداد اپراتور."
     ),
     search_fields=("code", "name", "group_name"),
-    filters=("is_active", "group_name"),
+    filters=("is_active", "group_name", "line_id"),
+    relations={"line_id": "line"},
     fields=(
         _text("code", "کد", required=True, placeholder="S-MORNING"),
         _text("name", "نام", required=True),
+        _fk("line_id", "خط تولید", "lines", help_text="خالی = شیفت مشترک همه خطوط"),
         _time("start_time", "ساعت شروع", required=True),
         _time("end_time", "ساعت پایان", required=True, help_text="شیفت شب می‌تواند از ۲۲ به ۶ روز بعد باشد."),
         _num("break_minutes", "استراحت (دقیقه)"),

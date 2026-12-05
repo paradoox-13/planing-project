@@ -40,6 +40,12 @@ class ReplanRequest(InModel):
     notes: str | None = None
 
 
+class OperationMoveRequest(InModel):
+    """جابه‌جایی دستی یک عملیات برنامه‌ریزی‌شده؛ مدت عملیات حفظ می‌شود."""
+
+    start_at: datetime
+
+
 # --------------------------------------------------------------- اجرای تولید
 class ActualCreate(InModel):
     scheduled_operation_id: UUID | None = None

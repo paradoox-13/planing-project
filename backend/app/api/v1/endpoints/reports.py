@@ -9,17 +9,19 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.core.db import get_session
+from app.services.pdf_service import PdfService
 from app.services.reports_service import ReportsService
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+PDF = "application/pdf"
 
 
-def _attachment(content: bytes, filename: str) -> Response:
+def _attachment(content: bytes, filename: str, media_type: str = XLSX) -> Response:
     return Response(
         content=content,
-        media_type=XLSX,
+        media_type=media_type,
         headers={
             "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
         },
@@ -39,6 +41,12 @@ def get_kpis(
 def export_plan(plan_id: UUID, session: Session = Depends(get_session)) -> Response:
     content, filename = ReportsService(session).plan_workbook(plan_id)
     return _attachment(content, filename)
+
+
+@router.get("/export/plan/{plan_id}/pdf")
+def export_plan_pdf(plan_id: UUID, session: Session = Depends(get_session)) -> Response:
+    content, filename = PdfService(session).plan_pdf(plan_id)
+    return _attachment(content, filename, PDF)
 
 
 @router.get("/export/actuals")

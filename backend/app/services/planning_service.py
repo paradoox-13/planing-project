@@ -110,21 +110,6 @@ class PlanningService:
             )
         )
         working_days = {row.work_date: row.is_working_day for row in calendar_rows}
-        patterns = [
-            ShiftPattern(
-                start_time=shift.start_time,
-                end_time=shift.end_time,
-                break_minutes=shift.break_minutes,
-                working_days=shift.working_days,
-            )
-            for shift in shifts
-        ]
-        blocks = build_blocks(patterns, working_days, start, end)
-        if not blocks:
-            raise HTTPException(
-                status_code=422,
-                detail="در بازه انتخابی هیچ روز کاری با شیفت فعال وجود ندارد.",
-            )
 
         # توقفات تعمیرات: دستگاه و قالب از قبل اشغال‌اند.
         period_start, period_end = _plan_period(start, end)
@@ -157,10 +142,46 @@ class PlanningService:
         self._busy_molds = {}
 
         self._mold_busy = busy_molds
+        self._maintenance_busy = busy_machines
 
-        machine_calendar = WorkingCalendar(blocks, limit=period_end)
-        machine_calendar.maintenance_busy = busy_machines  # type: ignore[attr-defined]
-        return machine_calendar
+        # هر خط تقویم شیفت خودش را دارد: شیفت‌های مشترک (بدون خط) + شیفت‌های همان خط.
+        global_shifts = [shift for shift in shifts if shift.line_id is None]
+        line_ids = {shift.line_id for shift in shifts if shift.line_id is not None}
+        calendars: dict[uuid.UUID | None, WorkingCalendar] = {}
+        for key in [None, *line_ids]:
+            applicable = list(global_shifts)
+            if key is not None:
+                applicable.extend(shift for shift in shifts if shift.line_id == key)
+            if not applicable:
+                continue
+            patterns = [
+                ShiftPattern(
+                    start_time=shift.start_time,
+                    end_time=shift.end_time,
+                    break_minutes=shift.break_minutes,
+                    working_days=shift.working_days,
+                )
+                for shift in applicable
+            ]
+            blocks = build_blocks(patterns, working_days, start, end)
+            if not blocks:
+                continue
+            calendars[key] = WorkingCalendar(blocks, limit=period_end)
+
+        if not calendars:
+            raise HTTPException(
+                status_code=422,
+                detail="در بازه انتخابی هیچ روز کاری با شیفت فعال وجود ندارد.",
+            )
+        self._calendars = calendars
+        return calendars.get(None) or next(iter(calendars.values()))
+
+    def _calendar_for(self, machine: Machine | None) -> WorkingCalendar | None:
+        """تقویم کاری دستگاه بر اساس خط آن؛ None یعنی خط شیفت فعالی ندارد."""
+        calendars = getattr(self, "_calendars", {})
+        if machine is None:
+            return calendars.get(None) or next(iter(calendars.values()), None)
+        return calendars.get(machine.line_id) or calendars.get(None)
 
     def _setup_index(self) -> dict[str, Any]:
         rows = list(self.session.scalars(select(SetupMatrix)))
@@ -290,7 +311,7 @@ class PlanningService:
 
         state = MachineState()
         maintenance_busy: dict[uuid.UUID, list[tuple[datetime, datetime]]] = getattr(
-            calendar, "maintenance_busy", {}
+            self, "_maintenance_busy", {}
         )
         for machine_id, windows in maintenance_busy.items():
             state.busy.setdefault(machine_id, []).extend(windows)
@@ -301,6 +322,14 @@ class PlanningService:
         unscheduled: list[dict[str, Any]] = []
         self.notes = []
         self.missing_setup_rules = 0
+        without_calendar = sorted(
+            {machine.line.code for machine in machines if self._calendar_for(machine) is None and machine.line}
+        )
+        if without_calendar:
+            self.notes.append(
+                "برای این خطوط شیفت فعالی تعریف نشده و برنامه‌ریزی نمی‌شوند: "
+                + "، ".join(without_calendar)
+            )
 
         for order in orders:
             quantity = (quantities or {}).get(order.id, order.quantity)
@@ -359,6 +388,10 @@ class PlanningService:
                 best: dict[str, Any] | None = None
                 for machine, capability in candidates:
                     machine_id = machine.id if machine else None
+                    # ظرفیت کاری از تقویم شیفت‌های خط همان دستگاه می‌آید.
+                    machine_calendar = self._calendar_for(machine)
+                    if machine_calendar is None:
+                        continue
                     mold_id = capability.mold_id if capability else None
                     compound_id = capability.compound_id if capability else None
                     setup_minutes, missing = self._resolve_setup(
@@ -388,7 +421,7 @@ class PlanningService:
                         busy_lists.append(state.busy.get(machine_id, []))
                     if mold_id:
                         busy_lists.append(state.mold_busy.get(mold_id, []))
-                    slot = self._find_slot(calendar, busy_lists, earliest, total)
+                    slot = self._find_slot(machine_calendar, busy_lists, earliest, total)
                     if slot is None:
                         continue
                     start, end = slot
@@ -983,6 +1016,91 @@ class PlanningService:
             new_plan.notes = payload.notes
         self.session.commit()
         return self.detail(new_plan.id)
+
+    def move_operation(
+        self, plan_id: uuid.UUID, operation_id: uuid.UUID, start_at: datetime
+    ) -> dict[str, Any]:
+        """جابه‌جایی دستی عملیات با حفظ مدت، بدون تداخل دستگاه/قالب و بیرون از شیفت."""
+        plan = self._plan_row(plan_id)
+        if plan.status in {PlanStatus.COMPLETED, PlanStatus.CANCELLED}:
+            raise HTTPException(
+                status_code=409, detail="برنامه تکمیل/لغو‌شده قابل ویرایش نیست."
+            )
+        operation = self.session.get(ScheduledOperation, operation_id)
+        if operation is None or operation.plan_id != plan.id:
+            raise HTTPException(status_code=404, detail="عملیات در این برنامه یافت نشد.")
+        if operation.is_locked:
+            raise HTTPException(
+                status_code=409,
+                detail="این عملیات قطعی/در حال اجراست و از این مسیر جابه‌جا نمی‌شود.",
+            )
+        if float(operation.produced_quantity or 0) > 0 or operation.status not in {
+            OperationStatus.PLANNED,
+            OperationStatus.RELEASED,
+        }:
+            raise HTTPException(
+                status_code=409, detail="عملیات شروع/تکمیل‌شده قابل جابه‌جایی نیست."
+            )
+
+        duration = as_utc(operation.end_at) - as_utc(operation.start_at)
+        if duration.total_seconds() <= 0:
+            raise HTTPException(status_code=422, detail="مدت عملیات نامعتبر است.")
+        new_start = as_utc(start_at)
+        new_end = new_start + duration
+
+        period_start = as_utc(plan.period_start)
+        period_end = as_utc(plan.period_end)
+        if new_start < period_start or new_end > period_end:
+            raise HTTPException(
+                status_code=422,
+                detail="زمان جدید باید داخل بازه برنامه باشد.",
+            )
+
+        conflicts = self.session.scalars(
+            select(ScheduledOperation).where(
+                ScheduledOperation.plan_id == plan.id,
+                ScheduledOperation.id != operation.id,
+            )
+        )
+        for other in conflicts:
+            other_start = as_utc(other.start_at)
+            other_end = as_utc(other.end_at)
+            if other_end <= new_start or new_end <= other_start:
+                continue
+            same_machine = operation.machine_id and other.machine_id == operation.machine_id
+            same_mold = operation.mold_id and other.mold_id == operation.mold_id
+            if same_machine or same_mold:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "در این زمان عملیات دیگری روی همین "
+                        + ("دستگاه" if same_machine else "قالب")
+                        + " برنامه‌ریزی شده است."
+                    ),
+                )
+
+        machine = self.session.get(Machine, operation.machine_id) if operation.machine_id else None
+        try:
+            calendar = self._calendar(
+                as_utc(plan.period_start).date(),
+                (as_utc(plan.period_end) - timedelta(days=1)).date(),
+            )
+        except HTTPException:
+            calendar = None
+        if calendar is not None:
+            machine_calendar = self._calendar_for(machine) or calendar
+            available = machine_calendar.available_minutes(new_start, new_end)
+            if available + 1 < duration.total_seconds() / 60:
+                raise HTTPException(
+                    status_code=422,
+                    detail="بخشی از بازه جدید خارج از ساعت کاری شیفت‌ها است.",
+                )
+
+        operation.start_at = new_start
+        operation.end_at = new_end
+        self.session.commit()
+        self.session.refresh(operation)
+        return self._serialize_operation(operation)
 
     def compare(self, plan_id: uuid.UUID, other_id: uuid.UUID) -> dict[str, Any]:
         first = self.detail(plan_id)

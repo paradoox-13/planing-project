@@ -4,6 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 
 import {
   approvePlan,
+  balanceOrdersBetweenLines,
   comparePlans,
   createActual,
   createInspection,
@@ -17,8 +18,10 @@ import {
   fetchPlanJobs,
   fetchPlans,
   generatePlan,
+  movePlanOperation,
   releasePlan,
   replanPlan,
+  simulateCapacityScenario,
   updateOperationStatus,
 } from "./api";
 import type { RecordRow } from "./types";
@@ -30,6 +33,48 @@ export function useActualCapacity(params: { start?: string; end?: string; lineId
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     retry: 1,
+  });
+}
+
+export function useCapacityScenario() {
+  return useMutation({
+    mutationFn: (payload: {
+      start: string;
+      end: string;
+      line_id?: string;
+      extra_shift_hours_per_day?: number;
+      headcount_factor?: number;
+      downtime_factor?: number;
+      efficiency_factor?: number;
+    }) => simulateCapacityScenario(payload),
+  });
+}
+
+export function useLineBalance() {
+  return useMutation({
+    mutationFn: (payload: { start: string; end: string; line_id?: string }) =>
+      balanceOrdersBetweenLines(payload),
+  });
+}
+
+export function useMovePlanOperation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      planId,
+      operationId,
+      startAt,
+    }: {
+      planId: string;
+      operationId: string;
+      startAt: string;
+    }) => movePlanOperation(planId, operationId, startAt),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ["planning", "plan", variables.planId] });
+      void queryClient.invalidateQueries({ queryKey: ["planning", "plans"] });
+      void queryClient.invalidateQueries({ queryKey: ["execution"] });
+      void queryClient.invalidateQueries({ queryKey: ["capacity"] });
+    },
   });
 }
 

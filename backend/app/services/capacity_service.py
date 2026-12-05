@@ -3,6 +3,10 @@
 ظرفیت واقعی = زمان کاری تقویم × محدودیت نیروی انسانی − توقفات تعمیرات، و سپس
 تبدیل آن به تعداد قطعه با پارامترهای واقعی قابلیت تولید (حفره، زمان سیکل،
 ضریب عملکرد، راندمان و نرخ ضایعات). هیچ عددی در کد ثابت نیست.
+
+هر شیفت می‌تواند مخصوص یک خط باشد؛ شیفت بدون خط، مشترک همه خطوط است. بنابراین
+ظرفیت هر دستگاه از تقویم شیفت‌های خط خودش محاسبه می‌شود و شیفت‌های هم‌پوشانِ خطوط
+مختلف دیگر زمان کاری یک دستگاه را چند بار حساب نمی‌کنند.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from app.production.calendar import (
     WorkingCalendar,
     as_utc,
     build_blocks,
+    merge_blocks,
     overlap_minutes,
 )
 
@@ -61,6 +66,19 @@ class Period:
     @property
     def days(self) -> int:
         return (self.end - self.start).days + 1
+
+
+@dataclass
+class LineCalendar:
+    """تقویم کاری یک خط (یا شیفت‌های مشترک کارخانه با line_id خالی)."""
+
+    line_id: uuid.UUID | None
+    shifts: list[ShiftDefinition]
+    blocks: list[WorkingBlock]
+    minutes: float
+    average_minutes: float
+    operator_minutes: float
+    shift_count: int
 
 
 def _parse_period(start: date | None, end: date | None) -> Period:
@@ -138,9 +156,7 @@ class CapacityService:
                 by_mold[row.mold_id].append(window)
         return by_machine, by_mold
 
-    def _availability(
-        self, period: Period, shifts: list[ShiftDefinition]
-    ) -> dict[tuple[date, uuid.UUID], int]:
+    def _availability(self, period: Period) -> dict[tuple[date, uuid.UUID], int]:
         rows = self.session.scalars(
             select(OperatorAvailability).where(
                 OperatorAvailability.work_date >= period.start,
@@ -148,6 +164,66 @@ class CapacityService:
             )
         )
         return {(row.work_date, row.shift_id): row.available_count for row in rows}
+
+    def _line_calendars(
+        self,
+        shifts: list[ShiftDefinition],
+        working_days: dict[date, bool],
+        period: Period,
+        machines: list[Machine],
+        availability: dict[tuple[date, uuid.UUID], int],
+    ) -> dict[uuid.UUID | None, LineCalendar]:
+        """تقویم کاری هر خط: شیفت‌های مشترک + شیفت‌های مخصوص همان خط."""
+        global_shifts = [shift for shift in shifts if shift.line_id is None]
+        keys: set[uuid.UUID | None] = {None}
+        keys.update(machine.line_id for machine in machines if machine.line_id is not None)
+
+        calendars: dict[uuid.UUID | None, LineCalendar] = {}
+        for key in keys:
+            applicable = list(global_shifts)
+            if key is not None:
+                applicable.extend(shift for shift in shifts if shift.line_id == key)
+            if not applicable:
+                continue
+
+            blocks: list[WorkingBlock] = []
+            for shift in applicable:
+                pattern = self._pattern(shift)
+                for block in build_blocks([pattern], working_days, period.start, period.end):
+                    clipped_end = min(block.end, period.end_at)
+                    if clipped_end > block.start:
+                        blocks.append(WorkingBlock(start=block.start, end=clipped_end))
+            if not blocks:
+                continue
+            # شیفت‌های هم‌پوشان یک بازه کاری مشترک‌اند؛ ظرفیت اجتماع آن‌هاست نه جمعشان.
+            blocks = merge_blocks(blocks)
+            minutes = sum(block.minutes for block in blocks)
+            if minutes <= 0:
+                continue
+
+            operator_minutes = 0.0
+            shift_count = 0
+            for shift in applicable:
+                for block in build_blocks([self._pattern(shift)], working_days, period.start, period.end):
+                    clipped_end = min(block.end, period.end_at)
+                    if clipped_end <= block.start:
+                        continue
+                    shift_count += 1
+                    headcount = availability.get(
+                        (block.start.date(), shift.id), shift.operators_count
+                    )
+                    operator_minutes += block.minutes * max(headcount, 0)
+
+            calendars[key] = LineCalendar(
+                line_id=key,
+                shifts=applicable,
+                blocks=blocks,
+                minutes=minutes,
+                average_minutes=minutes / shift_count if shift_count else 0.0,
+                operator_minutes=operator_minutes,
+                shift_count=shift_count,
+            )
+        return calendars
 
     # ------------------------------------------------------------- محاسبه
     def overview(
@@ -165,31 +241,6 @@ class CapacityService:
                 detail="هیچ شیفت فعالی تعریف نشده است؛ ابتدا در «شیفت‌ها» شیفت کاری بسازید.",
             )
 
-        working_days = self._working_days(period)
-        blocks = build_blocks([self._pattern(shift) for shift in shifts], working_days, period.start, period.end)
-        # ظرفیت بازه نباید شامل ساعت‌های بعد از پایان بازه باشد (شیفت شب).
-        calendar = WorkingCalendar(blocks, limit=period.end_at)
-        if not blocks:
-            return self._empty_response(period, line_id)
-
-        shift_blocks: list[tuple[ShiftDefinition, WorkingBlock]] = []
-        for shift in shifts:
-            for block in build_blocks([self._pattern(shift)], working_days, period.start, period.end):
-                clipped_end = min(block.end, period.end_at)
-                if clipped_end > block.start:
-                    shift_blocks.append(
-                        (shift, WorkingBlock(start=block.start, end=clipped_end))
-                    )
-        shift_minutes_total = sum(block.minutes for _, block in shift_blocks)
-        shifts_count = len(shift_blocks)
-        average_shift_minutes = shift_minutes_total / shifts_count if shifts_count else 0.0
-
-        availability = self._availability(period, shifts)
-        available_operator_minutes = 0.0
-        for shift, block in shift_blocks:
-            headcount = availability.get((block.start.date(), shift.id), shift.operators_count)
-            available_operator_minutes += block.minutes * max(headcount, 0)
-
         machines_query = select(Machine).where(
             Machine.deleted_at.is_(None),
             Machine.is_active.is_(True),
@@ -198,6 +249,13 @@ class CapacityService:
             machines_query = machines_query.where(Machine.line_id == line_id)
         machines = list(self.session.scalars(machines_query.order_by(Machine.code)))
 
+        working_days = self._working_days(period)
+        availability = self._availability(period)
+        calendars = self._line_calendars(shifts, working_days, period, machines, availability)
+        if not calendars:
+            return self._empty_response(period, line_id)
+
+        main = max(calendars.values(), key=lambda item: item.minutes)
         line_ids = {machine.line_id for machine in machines if machine.line_id is not None}
         lines = {
             line.id: line
@@ -229,27 +287,30 @@ class CapacityService:
         for capability in capabilities:
             capabilities_by_machine[capability.machine_id].append(capability)
 
-        machines_per_line: dict[uuid.UUID, list[Machine]] = defaultdict(list)
+        machines_by_key: dict[uuid.UUID | None, list[Machine]] = defaultdict(list)
         for machine in machines:
-            if machine.line_id is not None:
-                machines_per_line[machine.line_id].append(machine)
+            machines_by_key[machine.line_id].append(machine)
 
-        line_labour: dict[uuid.UUID, dict[str, Any]] = {}
-        for current_line_id, line_machines in machines_per_line.items():
+        # نسبت نیروی انسانی هر خط: نیروی حاضر شیفت‌ها ÷ نیروی لازم دستگاه‌های همان خط
+        labour: dict[uuid.UUID | None, dict[str, Any]] = {}
+        for key, info in calendars.items():
+            line_machines = machines_by_key.get(key, [])
             required = sum(max(machine.operators_required, 0) for machine in line_machines)
-            required_minutes = required * shift_minutes_total
+            required_minutes = required * info.minutes
             ratio = (
-                min(1.0, available_operator_minutes / required_minutes)
+                min(1.0, info.operator_minutes / required_minutes)
                 if required_minutes > 0
                 else 1.0
             )
-            line = lines.get(current_line_id)
-            line_labour[current_line_id] = {
-                "line_id": str(current_line_id),
+            line = lines.get(key) if key is not None else None
+            labour[key] = {
+                "line_id": str(key) if key else None,
                 "code": line.code if line else None,
                 "name": line.name if line else None,
+                "calendar_minutes": round(info.minutes, 1),
+                "shift_count": info.shift_count,
                 "operators_required": required,
-                "operator_minutes_available": round(available_operator_minutes, 1),
+                "operator_minutes_available": round(info.operator_minutes, 1),
                 "operator_minutes_required": round(required_minutes, 1),
                 "labour_ratio": round(ratio, 4),
                 "machines": len(line_machines),
@@ -265,11 +326,10 @@ class CapacityService:
             usable = machine.status in USABLE_STATUSES
             if not usable:
                 unusable.append(f"{machine.code} ({machine.status.value})")
-            labour_ratio = (
-                line_labour.get(machine.line_id, {}).get("labour_ratio", 1.0)
-                if machine.line_id
-                else 1.0
-            )
+            info = calendars.get(machine.line_id) or calendars.get(None)
+            line_data = labour.get(machine.line_id, {}) if machine.line_id else labour.get(None, {})
+            labour_ratio = line_data.get("labour_ratio", 1.0)
+            shift_minutes_total = info.minutes if info else 0.0
             machine_windows = by_machine_maintenance.get(machine.id, [])
             maintenance_minutes = sum(
                 overlap_minutes(period.start_at, period.end_at, window[0], window[1])
@@ -303,7 +363,9 @@ class CapacityService:
                     parts_per_hour * Decimal(str(capability_minutes)) / Decimal(60)
                 ).to_integral_value(rounding=ROUND_FLOOR)
                 capacity_per_shift = (
-                    parts_per_hour * Decimal(str(average_shift_minutes)) / Decimal(60)
+                    parts_per_hour
+                    * Decimal(str(info.average_minutes if info else 0.0))
+                    / Decimal(60)
                 ).to_integral_value(rounding=ROUND_FLOOR)
 
                 label = (
@@ -345,7 +407,7 @@ class CapacityService:
                     "line_id": str(machine.line_id) if machine.line_id else None,
                     "line_code": lines[machine.line_id].code if machine.line_id in lines else None,
                     "operators_required": machine.operators_required,
-                    "shift_count": shifts_count,
+                    "shift_count": info.shift_count if info else 0,
                     "calendar_minutes": round(shift_minutes_total, 1),
                     "maintenance_minutes": round(maintenance_minutes, 1),
                     "net_available_minutes": round(net_minutes, 1),
@@ -374,38 +436,64 @@ class CapacityService:
         if any(item["maintenance_minutes"] > 0 for item in items):
             notes.append("زمان توقفات تعمیرات از ظرفیت کسر شده است.")
         if any(
-            availability.get((block.start.date(), shift.id), shift.operators_count)
-            < shift.operators_count
-            for shift, block in shift_blocks
+            entry["labour_ratio"] < 1 and entry["line_id"] is not None
+            for entry in labour.values()
         ):
-            notes.append("کمبود نیروی انسانی در برخی شیفت‌ها اعمال شده است.")
+            notes.append("کمبود نیروی انسانی در برخی خطوط اعمال شده است.")
+        lines_without_shifts = [
+            (lines[key].code if key in lines else "بدون خط")
+            for key in line_ids
+            if key not in calendars
+        ]
+        if lines_without_shifts:
+            notes.append(
+                "برای این خطوط شیفت فعالی تعریف نشده و ظرفیت صفر است: "
+                + "، ".join(sorted(lines_without_shifts))
+            )
 
         return {
             "period": {
                 "start": period.start.isoformat(),
                 "end": period.end.isoformat(),
                 "days": period.days,
-                "working_days": len({block.start.date() for block in blocks}),
-                "shift_count": shifts_count,
+                "working_days": len({block.start.date() for block in main.blocks}),
+                "shift_count": main.shift_count,
             },
             "parameters": {
                 "line_id": str(line_id) if line_id else None,
-                "shift_minutes_total": round(shift_minutes_total, 1),
-                "average_shift_minutes": round(average_shift_minutes, 1),
+                "shift_minutes_total": round(main.minutes, 1),
+                "average_shift_minutes": round(main.average_minutes, 1),
                 "shifts": [
                     {
                         "id": str(shift.id),
                         "code": shift.code,
                         "name": shift.name,
+                        "line_id": str(shift.line_id) if shift.line_id else None,
                         "start": shift.start_time.strftime("%H:%M"),
                         "end": shift.end_time.strftime("%H:%M"),
                         "break_minutes": shift.break_minutes,
                         "operators_count": shift.operators_count,
                     }
-                    for shift in shifts
+                    for shift in main.shifts
+                ],
+                "line_calendars": [
+                    {
+                        "line_id": str(info.line_id) if info.line_id else None,
+                        "line_code": lines[info.line_id].code if info.line_id in lines else None,
+                        "minutes": round(info.minutes, 1),
+                        "shift_count": info.shift_count,
+                        "shifts": [shift.code for shift in info.shifts],
+                    }
+                    for info in sorted(
+                        calendars.values(),
+                        key=lambda entry: (entry.line_id is None, str(entry.line_id)),
+                    )
                 ],
             },
-            "lines": sorted(line_labour.values(), key=lambda item: item["code"] or ""),
+            "lines": sorted(
+                (entry for entry in labour.values() if entry["line_id"] is not None),
+                key=lambda item: item["code"] or "",
+            ),
             "machines": items,
             "product_capacity": product_capacity,
             "summary": {
@@ -415,10 +503,149 @@ class CapacityService:
                 "maintenance_hours": round(
                     sum(item["maintenance_minutes"] for item in items) / 60, 2
                 ),
-                "operator_minutes_available": round(available_operator_minutes, 1),
+                "operator_minutes_available": round(
+                    sum(entry["operator_minutes_available"] for entry in labour.values()), 1
+                ),
                 "products": len(product_capacity),
                 "notes": notes,
             },
+        }
+
+    # ------------------------------------------------------------- شبیه‌سازی سناریو
+    def scenario(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """اثر تغییر شیفت/نیرو/توقف/راندمان بر ظرفیت، بدون تغییر داده اصلی."""
+        base = self.overview(
+            start=payload.get("start"),
+            end=payload.get("end"),
+            line_id=payload.get("line_id"),
+        )
+        extra_hours = float(payload.get("extra_shift_hours_per_day") or 0)
+        headcount_factor = float(payload.get("headcount_factor") or 1)
+        downtime_factor = float(payload.get("downtime_factor") or 1)
+        efficiency_factor = float(payload.get("efficiency_factor") or 1)
+        if not (0 < headcount_factor <= 5):
+            raise HTTPException(status_code=422, detail="ضریب نیروی انسانی باید بین ۰ و ۵ باشد.")
+        if not (0 <= downtime_factor <= 1):
+            raise HTTPException(status_code=422, detail="ضریب توقف باید بین ۰ و ۱ باشد.")
+        if not (0.1 <= efficiency_factor <= 3):
+            raise HTTPException(status_code=422, detail="ضریب راندمان باید بین ۰٫۱ و ۳ باشد.")
+        if not (0 <= extra_hours <= 24):
+            raise HTTPException(status_code=422, detail="ساعت شیفت اضافه باید بین ۰ و ۲۴ باشد.")
+
+        working_days = max(int(base["period"]["working_days"]), 1)
+        extra_minutes = extra_hours * 60 * working_days
+        notes: list[str] = []
+        neutral = (
+            extra_minutes == 0 and headcount_factor == 1 and downtime_factor == 1 and efficiency_factor == 1
+        )
+
+        scenario_machines: list[dict[str, Any]] = []
+        scenario_products: dict[str, dict[str, Any]] = {}
+        total_base = 0
+        total_scenario = 0
+
+        for machine in base["machines"]:
+            calendar_minutes = float(machine["calendar_minutes"]) + extra_minutes
+            maintenance = float(machine["maintenance_minutes"]) * downtime_factor
+            net = max(calendar_minutes - maintenance, 0.0)
+            ratio = min(1.0, float(machine["labour_ratio"]) * headcount_factor)
+            effective = net * (ratio if machine["is_usable"] else 0.0)
+
+            products: list[dict[str, Any]] = []
+            for product in machine["products"]:
+                base_minutes = float(product["effective_minutes"])
+                base_capacity = int(product["capacity_quantity"])
+                parts_per_hour = float(product["parts_per_hour"]) * efficiency_factor
+                mold_down = float(product["mold_downtime_minutes"]) * downtime_factor
+                available = max(effective - mold_down, 0.0)
+                # با ورودی‌های خنثی، عدد سناریو دقیقاً همان ظرفیت فعلی است (بدون اختلاف رُندکردن).
+                capacity = base_capacity if neutral else int(parts_per_hour * available / 60)
+                total_base += base_capacity
+                total_scenario += capacity
+                entry = scenario_products.setdefault(
+                    product["product_id"],
+                    {
+                        "product_id": product["product_id"],
+                        "product_label": product["product_label"],
+                        "base_quantity": 0,
+                        "scenario_quantity": 0,
+                    },
+                )
+                entry["base_quantity"] += base_capacity
+                entry["scenario_quantity"] += capacity
+                products.append(
+                    {
+                        "product_id": product["product_id"],
+                        "product_label": product["product_label"],
+                        "base_quantity": base_capacity,
+                        "scenario_quantity": capacity,
+                        "delta": capacity - base_capacity,
+                        "base_minutes": round(base_minutes, 1),
+                        "scenario_minutes": round(available, 1),
+                    }
+                )
+            products.sort(key=lambda item: item["delta"], reverse=True)
+            scenario_machines.append(
+                {
+                    "machine_id": machine["machine_id"],
+                    "code": machine["code"],
+                    "line_code": machine["line_code"],
+                    "base_minutes": machine["effective_minutes"],
+                    "scenario_minutes": round(effective, 1),
+                    "delta_minutes": round(effective - float(machine["effective_minutes"]), 1),
+                    "products": products,
+                }
+            )
+
+        if extra_hours > 0:
+            notes.append(
+                f"{extra_hours:g} ساعت شیفت اضافه در هر روز کاری ({extra_minutes:g} دقیقه در بازه) اعمال شد."
+            )
+        if headcount_factor != 1:
+            notes.append(f"نیروی انسانی ×{headcount_factor:g} در نظر گرفته شد.")
+        if downtime_factor != 1:
+            notes.append(f"توقف‌ها ×{downtime_factor:g} (منهای تعمیرات) در نظر گرفته شد.")
+        if efficiency_factor != 1:
+            notes.append(f"راندمان تولید ×{efficiency_factor:g} در نظر گرفته شد.")
+        notes.extend(base["summary"]["notes"])
+
+        products = sorted(
+            scenario_products.values(),
+            key=lambda item: item["scenario_quantity"] - item["base_quantity"],
+            reverse=True,
+        )
+        return {
+            "period": base["period"],
+            "inputs": {
+                "extra_shift_hours_per_day": extra_hours,
+                "headcount_factor": headcount_factor,
+                "downtime_factor": downtime_factor,
+                "efficiency_factor": efficiency_factor,
+            },
+            "base": {
+                "available_hours": base["summary"]["available_hours"],
+                "total_quantity": total_base,
+            },
+            "scenario": {
+                "available_hours": round(
+                    sum(item["scenario_minutes"] for item in scenario_machines) / 60, 2
+                ),
+                "total_quantity": total_scenario,
+            },
+            "delta": {
+                "available_hours": round(
+                    sum(item["scenario_minutes"] - item["base_minutes"] for item in scenario_machines)
+                    / 60,
+                    2,
+                ),
+                "total_quantity": total_scenario - total_base,
+                "percent": round((total_scenario - total_base) / total_base * 100, 2)
+                if total_base > 0
+                else 0.0,
+            },
+            "products": products,
+            "machines": scenario_machines,
+            "notes": notes,
         }
 
     def _empty_response(self, period: Period, line_id: uuid.UUID | None) -> dict[str, Any]:
@@ -435,6 +662,7 @@ class CapacityService:
                 "shift_minutes_total": 0,
                 "average_shift_minutes": 0,
                 "shifts": [],
+                "line_calendars": [],
             },
             "lines": [],
             "machines": [],

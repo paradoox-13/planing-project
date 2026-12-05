@@ -37,6 +37,8 @@ export interface CapacityLine {
   line_id: string;
   code: string | null;
   name: string | null;
+  calendar_minutes?: number;
+  shift_count?: number;
   operators_required: number;
   operator_minutes_available: number;
   operator_minutes_required: number;
@@ -65,6 +67,13 @@ export interface CapacityOverview {
       break_minutes: number;
       operators_count: number;
     }[];
+    line_calendars?: {
+      line_id: string | null;
+      line_code: string | null;
+      minutes: number;
+      shift_count: number;
+      shifts: string[];
+    }[];
   };
   lines: CapacityLine[];
   machines: CapacityMachine[];
@@ -82,6 +91,57 @@ export interface CapacityOverview {
     products: number;
     notes: string[];
   };
+}
+
+export interface CapacityScenarioResult {
+  period: CapacityOverview["period"];
+  inputs: {
+    extra_shift_hours_per_day: number;
+    headcount_factor: number;
+    downtime_factor: number;
+    efficiency_factor: number;
+  };
+  base: { available_hours: number; total_quantity: number };
+  scenario: { available_hours: number; total_quantity: number };
+  delta: { available_hours: number; total_quantity: number; percent: number };
+  products: {
+    product_id: string;
+    product_label: string;
+    base_quantity: number;
+    scenario_quantity: number;
+    delta: number;
+  }[];
+  notes: string[];
+}
+
+export interface LineBalanceResult {
+  solver_status: string;
+  objective: number | null;
+  lines: {
+    line_id: string;
+    code: string | null;
+    capacity_quantity: number;
+    assigned_quantity: number;
+    load_ratio: number;
+    effective_hours: number;
+  }[];
+  assignments: {
+    order_id: string;
+    order_code: string;
+    product_label: string;
+    quantity: number;
+    due_date: string | null;
+    line_id: string;
+    line_code: string | null;
+  }[];
+  unschedulable: { order_code: string; reason: string; quantity: number }[];
+  bottlenecks?: {
+    product_label: string;
+    demand_quantity: number;
+    capacity_quantity: number;
+    gap_quantity: number;
+  }[];
+  notes: string[];
 }
 
 export interface PlanRecord {

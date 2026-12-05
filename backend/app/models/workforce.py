@@ -19,6 +19,7 @@ from app.models.base import (
     TimestampMixin,
     UUIDPrimaryKeyMixin,
 )
+from app.models.catalog import ProductionLine
 
 
 class ShiftDefinition(UUIDPrimaryKeyMixin, TimestampMixin, AuditUserMixin, SoftDeleteMixin, Base):
@@ -26,6 +27,10 @@ class ShiftDefinition(UUIDPrimaryKeyMixin, TimestampMixin, AuditUserMixin, SoftD
 
     __tablename__ = "shift_definitions"
 
+    # شیفت میتواند مخصوص یک خط باشد؛ خالی بودن یعنی شیفت مشترک کارخانه.
+    line_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("production_lines.id", ondelete="SET NULL"), index=True
+    )
     code: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(255))
     start_time: Mapped[time] = mapped_column(Time, nullable=False)
@@ -37,6 +42,8 @@ class ShiftDefinition(UUIDPrimaryKeyMixin, TimestampMixin, AuditUserMixin, SoftD
     group_name: Mapped[str | None] = mapped_column(String(64))
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text)
+
+    line: Mapped["ProductionLine | None"] = relationship()
 
 
 class OperatorAvailability(UUIDPrimaryKeyMixin, TimestampMixin, Base):

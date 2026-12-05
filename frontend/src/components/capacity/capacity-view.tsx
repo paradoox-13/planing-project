@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleGauge, Loader2, Wrench } from "lucide-react";
+import { CircleGauge, Loader2, Scale, Sparkles, Wrench } from "lucide-react";
 import { useState } from "react";
 
 import { PeriodPicker, isoShift, isoToday } from "@/components/planning/period-picker";
@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useOptions } from "@/features/base-data/hooks";
-import { useActualCapacity } from "@/features/planning/hooks";
+import { useActualCapacity, useCapacityScenario, useLineBalance } from "@/features/planning/hooks";
 import { formatNumber, formatPercent } from "@/lib/format";
 
 const CELL_INPUT =
@@ -23,8 +23,16 @@ export function CapacityView() {
     end: period.end,
     lineId: lineId || undefined,
   });
+  const scenario = useCapacityScenario();
+  const balance = useLineBalance();
+  const [extraHours, setExtraHours] = useState(0);
+  const [headcount, setHeadcount] = useState(1);
+  const [downtime, setDowntime] = useState(1);
+  const [efficiency, setEfficiency] = useState(1);
 
   const data = capacity.data;
+  const scenarioData = scenario.data;
+  const balanceData = balance.data;
 
   return (
     <div className="space-y-4">
@@ -273,6 +281,255 @@ export function CapacityView() {
               </CardBody>
             </Card>
           </div>
+          <Card>
+            <CardHeader
+              title="شبیه‌سازی سناریو"
+              description="اثر شیفت اضافه، نیرو، توقف و راندمان بر ظرفیت همین بازه؛ داده اصلی تغییر نمی‌کند"
+              icon={Sparkles}
+            />
+            <CardBody className="space-y-3">
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                {[
+                  {
+                    label: "شیفت اضافه (ساعت در روز)",
+                    value: extraHours,
+                    set: setExtraHours,
+                    min: 0,
+                    max: 24,
+                    step: 0.5,
+                  },
+                  {
+                    label: "ضریب نیروی انسانی",
+                    value: headcount,
+                    set: setHeadcount,
+                    min: 0.5,
+                    max: 3,
+                    step: 0.1,
+                  },
+                  {
+                    label: "ضریب توقف (کمتر = تعمیر کمتر)",
+                    value: downtime,
+                    set: setDowntime,
+                    min: 0,
+                    max: 1,
+                    step: 0.1,
+                  },
+                  {
+                    label: "ضریب راندمان تولید",
+                    value: efficiency,
+                    set: setEfficiency,
+                    min: 0.5,
+                    max: 2,
+                    step: 0.1,
+                  },
+                ].map((input) => (
+                  <label key={input.label} className="block text-[11px] text-muted-foreground">
+                    {input.label}
+                    <input
+                      type="number"
+                      className={`${CELL_INPUT} mt-1 w-full`}
+                      value={input.value}
+                      min={input.min}
+                      max={input.max}
+                      step={input.step}
+                      onChange={(event) => input.set(Number(event.target.value))}
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground disabled:opacity-60"
+                  disabled={scenario.isPending}
+                  onClick={() =>
+                    scenario.mutate({
+                      start: period.start,
+                      end: period.end,
+                      line_id: lineId || undefined,
+                      extra_shift_hours_per_day: extraHours,
+                      headcount_factor: headcount,
+                      downtime_factor: downtime,
+                      efficiency_factor: efficiency,
+                    })
+                  }
+                >
+                  {scenario.isPending ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="size-3.5" />
+                  )}
+                  محاسبه سناریو
+                </button>
+                {scenario.error ? (
+                  <span className="text-[11px] text-danger">{scenario.error.message}</span>
+                ) : null}
+              </div>
+
+              {scenarioData ? (
+                <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
+                  <div className="grid gap-2 text-xs sm:grid-cols-3">
+                    <p>
+                      ظرفیت فعلی:{" "}
+                      <span className="font-semibold text-foreground">
+                        {formatNumber(scenarioData.base.total_quantity)} قطعه
+                      </span>
+                    </p>
+                    <p>
+                      در سناریو:{" "}
+                      <span className="font-semibold text-foreground">
+                        {formatNumber(scenarioData.scenario.total_quantity)} قطعه
+                      </span>
+                    </p>
+                    <p>
+                      تغییر:{" "}
+                      <span
+                        className={
+                          scenarioData.delta.total_quantity >= 0
+                            ? "font-semibold text-success"
+                            : "font-semibold text-danger"
+                        }
+                      >
+                        {formatNumber(scenarioData.delta.total_quantity)} ({formatPercent(
+                          scenarioData.delta.percent,
+                        )})
+                      </span>
+                    </p>
+                  </div>
+                  <div className="divide-y divide-border/60">
+                    {scenarioData.products.slice(0, 6).map((product) => (
+                      <div
+                        key={product.product_id}
+                        className="flex items-center justify-between gap-2 py-1.5 text-[11px]"
+                      >
+                        <span className="text-foreground">{product.product_label}</span>
+                        <span className="text-muted-foreground">
+                          {formatNumber(product.base_quantity)} → {formatNumber(product.scenario_quantity)}
+                          {" "}
+                          <span className={product.delta >= 0 ? "text-success" : "text-danger"}>
+                            ({product.delta >= 0 ? "+" : ""}
+                            {formatNumber(product.delta)})
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {scenarioData.notes.length ? (
+                    <p className="text-[10px] leading-5 text-muted-foreground">
+                      {scenarioData.notes.join(" • ")}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title="توزیع بهینه سفارش‌ها بین خطوط (CP-SAT)"
+              description="کمینه‌سازی گلوگاه با OR-Tools؛ فقط پیشنهاد است و برنامه را تغییر نمی‌دهد"
+              icon={Scale}
+            />
+            <CardBody className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium text-foreground disabled:opacity-60"
+                  disabled={balance.isPending}
+                  onClick={() =>
+                    balance.mutate({
+                      start: period.start,
+                      end: period.end,
+                      line_id: lineId || undefined,
+                    })
+                  }
+                >
+                  {balance.isPending ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Scale className="size-3.5" />
+                  )}
+                  محاسبه توزیع
+                </button>
+                {balanceData ? (
+                  <Badge tone={balanceData.assignments.length ? "success" : "warning"}>
+                    وضعیت حل‌گر: {balanceData.solver_status}
+                  </Badge>
+                ) : null}
+                {balance.error ? (
+                  <span className="text-[11px] text-danger">{balance.error.message}</span>
+                ) : null}
+              </div>
+
+              {balanceData && balanceData.lines.length ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-right text-xs">
+                    <thead>
+                      <tr className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
+                        <th className="px-3 py-2 font-medium">خط</th>
+                        <th className="px-3 py-2 font-medium">ظرفیت بازه</th>
+                        <th className="px-3 py-2 font-medium">تخصیص‌یافته</th>
+                        <th className="px-3 py-2 font-medium">بار / ظرفیت</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {balanceData.lines.map((line) => (
+                        <tr key={line.line_id} className="border-b border-border/60 last:border-0">
+                          <td className="px-3 py-2">{line.code ?? "—"}</td>
+                          <td className="px-3 py-2">{formatNumber(line.capacity_quantity)}</td>
+                          <td className="px-3 py-2">{formatNumber(line.assigned_quantity)}</td>
+                          <td className="px-3 py-2">{formatPercent(line.load_ratio * 100)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+
+              {balanceData?.assignments.length ? (
+                <div className="max-h-64 overflow-y-auto rounded-lg border border-border">
+                  <table className="w-full border-collapse text-right text-[11px]">
+                    <thead className="sticky top-0 bg-muted/60 text-muted-foreground">
+                      <tr>
+                        <th className="px-3 py-1.5 font-medium">سفارش</th>
+                        <th className="px-3 py-1.5 font-medium">محصول</th>
+                        <th className="px-3 py-1.5 font-medium">مقدار</th>
+                        <th className="px-3 py-1.5 font-medium">خط پیشنهادی</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {balanceData.assignments.map((item) => (
+                        <tr key={item.order_id} className="border-t border-border/60">
+                          <td className="px-3 py-1.5">{item.order_code}</td>
+                          <td className="px-3 py-1.5">{item.product_label}</td>
+                          <td className="px-3 py-1.5">{formatNumber(item.quantity)}</td>
+                          <td className="px-3 py-1.5 font-medium">{item.line_code ?? "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+
+              {balanceData?.bottlenecks?.length ? (
+                <p className="text-[11px] leading-5 text-danger">
+                  گلوگاه ظرفیت:{" "}
+                  {balanceData.bottlenecks
+                    .map(
+                      (item) =>
+                        `${item.product_label} (کمبود ${formatNumber(item.gap_quantity)})`,
+                    )
+                    .join(" • ")}
+                </p>
+              ) : null}
+
+              {balanceData?.notes.length ? (
+                <p className="text-[10px] leading-5 text-muted-foreground">
+                  {balanceData.notes.join(" • ")}
+                </p>
+              ) : null}
+            </CardBody>
+          </Card>
         </>
       )}
     </div>

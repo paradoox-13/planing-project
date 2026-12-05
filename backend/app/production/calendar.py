@@ -99,7 +99,23 @@ def build_blocks(
                     )
         current += timedelta(days=1)
     blocks.sort(key=lambda block: block.start)
-    return blocks
+    return merge_blocks(blocks)
+
+
+def merge_blocks(blocks: Iterable[WorkingBlock]) -> list[WorkingBlock]:
+    """بازه‌های هم‌پوشان را یکی می‌کند.
+
+    وقتی چند شیفت روی یک بازه هم‌پوشانی دارند (مثلاً شیفت ۸ ساعته و ۱۲ ساعته فعال‌اند)،
+    زمان کاری همان اجتماع آن‌هاست؛ جمع‌کردن طول بلوک‌ها ظرفیت را چند بار حساب می‌کرد.
+    """
+    merged: list[WorkingBlock] = []
+    for block in sorted(blocks, key=lambda item: item.start):
+        if merged and block.start <= merged[-1].end:
+            if block.end > merged[-1].end:
+                merged[-1] = WorkingBlock(start=merged[-1].start, end=block.end)
+            continue
+        merged.append(block)
+    return merged
 
 
 def working_days_in_blocks(blocks: Iterable[WorkingBlock]) -> int:

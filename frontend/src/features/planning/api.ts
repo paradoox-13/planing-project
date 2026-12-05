@@ -2,6 +2,8 @@ import { apiDownload, apiGet, apiSend } from "@/lib/api";
 
 import type {
   CapacityOverview,
+  CapacityScenarioResult,
+  LineBalanceResult,
   ExecutionActual,
   ExecutionOperation,
   ExecutionSummary,
@@ -10,6 +12,7 @@ import type {
   PlanComparison,
   PlanDetail,
   PlanJob,
+  PlanOperation,
   PlanRecord,
   RecordRow,
 } from "./types";
@@ -27,7 +30,39 @@ export function fetchActualCapacity(params: {
   });
 }
 
+export function simulateCapacityScenario(payload: {
+  start: string;
+  end: string;
+  line_id?: string;
+  extra_shift_hours_per_day?: number;
+  headcount_factor?: number;
+  downtime_factor?: number;
+  efficiency_factor?: number;
+}): Promise<CapacityScenarioResult> {
+  return apiSend<CapacityScenarioResult>("POST", "/capacity/scenario", payload);
+}
+
+export function balanceOrdersBetweenLines(payload: {
+  start: string;
+  end: string;
+  line_id?: string;
+}): Promise<LineBalanceResult> {
+  return apiSend<LineBalanceResult>("POST", "/capacity/balance", payload);
+}
+
 // --------------------------------------------------------------- برنامه‌ریزی
+export function movePlanOperation(
+  planId: string,
+  operationId: string,
+  startAt: string,
+): Promise<PlanOperation> {
+  return apiSend<PlanOperation>(
+    "PATCH",
+    `/planning/plans/${planId}/operations/${operationId}`,
+    { start_at: startAt },
+  );
+}
+
 export function fetchPlans(limit = 50): Promise<{ items: PlanRecord[] }> {
   return apiGet<{ items: PlanRecord[] }>("/planning/plans", { limit });
 }
@@ -108,6 +143,10 @@ export function fetchKpis(params: { start?: string; end?: string }): Promise<Kpi
 
 export function downloadPlanExcel(planId: string, name = "plan.xlsx"): Promise<void> {
   return apiDownload(`/reports/export/plan/${planId}`, name);
+}
+
+export function downloadPlanPdf(planId: string, name = "plan.pdf"): Promise<void> {
+  return apiDownload(`/reports/export/plan/${planId}/pdf`, name);
 }
 
 export function downloadActualsExcel(params: {

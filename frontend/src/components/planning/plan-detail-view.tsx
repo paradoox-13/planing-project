@@ -4,8 +4,11 @@ import {
   ArrowRight,
   CheckCircle2,
   Download,
+  FileText,
   GitBranch,
   Loader2,
+  Minus,
+  Plus,
   RefreshCw,
   Send,
 } from "lucide-react";
@@ -21,11 +24,13 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   useApprovePlan,
+  useMovePlanOperation,
   usePlan,
   useReleasePlan,
   useReplan,
 } from "@/features/planning/hooks";
-import { downloadPlanExcel } from "@/features/planning/api";
+import { downloadPlanExcel, downloadPlanPdf } from "@/features/planning/api";
+import type { PlanOperation } from "@/features/planning/types";
 import { ApiError } from "@/lib/api";
 import {
   formatJalali,
@@ -39,6 +44,7 @@ export function PlanDetailView({ planId }: { planId: string }) {
   const approve = useApprovePlan();
   const release = useReleasePlan();
   const replan = useReplan();
+  const move = useMovePlanOperation();
   const [error, setError] = useState<string | null>(null);
 
   const run = async (action: () => Promise<unknown>) => {
@@ -62,6 +68,31 @@ export function PlanDetailView({ planId }: { planId: string }) {
 
   const { plan: record, operations, summary } = plan.data;
   const pending = approve.isPending || release.isPending || replan.isPending;
+  const MINUTE = 60_000;
+
+  // فضای خالی اطراف هر عملیات روی همان دستگاه/قالب؛ جابه‌جایی فقط تا مرز همسایه‌ها مجاز است.
+  const moveWindow = (operation: PlanOperation) => {
+    const start = new Date(operation.start_at).getTime();
+    const end = new Date(operation.end_at).getTime();
+    const siblings = operations.filter(
+      (item) =>
+        item.id !== operation.id &&
+        ((operation.machine_id && item.machine_id === operation.machine_id) ||
+          (operation.mold_id && item.mold_id === operation.mold_id)),
+    );
+    const prevEnd = siblings.reduce((boundary, item) => {
+      const itemEnd = new Date(item.end_at).getTime();
+      return itemEnd <= start ? Math.max(boundary, itemEnd) : boundary;
+    }, new Date(record.period_start).getTime());
+    const nextStart = siblings.reduce((boundary, item) => {
+      const itemStart = new Date(item.start_at).getTime();
+      return itemStart >= end ? Math.min(boundary, itemStart) : boundary;
+    }, new Date(record.period_end).getTime());
+    return {
+      canEarlier: start - 30 * MINUTE >= prevEnd,
+      canLater: end + 30 * MINUTE <= nextStart,
+    };
+  };
 
   return (
     <div className="space-y-4">
@@ -138,6 +169,13 @@ export function PlanDetailView({ planId }: { planId: string }) {
             }
           >
             <Download className="size-3.5" /> خروجی اکسل
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void downloadPlanPdf(record.id, `${record.name}-v${record.version}.pdf`)}
+          >
+            <FileText className="size-3.5" /> خروجی PDF
           </Button>
           <Button variant="ghost" size="sm" onClick={() => void plan.refetch()}>
             <RefreshCw className={plan.isFetching ? "size-3.5 animate-spin" : "size-3.5"} />
@@ -223,6 +261,7 @@ export function PlanDetailView({ planId }: { planId: string }) {
                     <th className="px-3 py-2 font-medium">پایان</th>
                     <th className="px-3 py-2 font-medium">تعویض</th>
                     <th className="px-3 py-2 font-medium">وضعیت</th>
+                    <th className="px-3 py-2 font-medium">جابه‌جایی</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -249,6 +288,52 @@ export function PlanDetailView({ planId }: { planId: string }) {
                         <Badge tone={operation.is_locked ? "primary" : "neutral"}>
                           {operation.status}
                         </Badge>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        {operation.is_locked ||
+                        !["planned", "released"].includes(operation.status) ? (
+                          <span className="text-[10px] text-muted-foreground">قابل تغییر نیست</span>
+                        ) : (
+                          <div className="flex items-center gap-1">
+                            {[-30, 30].map((step) => {
+                              const window = moveWindow(operation);
+                              const allowed = step < 0 ? window.canEarlier : window.canLater;
+                              return (
+                              <button
+                                key={step}
+                                type="button"
+                                title={
+                                  !allowed
+                                    ? "فضای خالی روی دستگاه/قالب نیست"
+                                    : step < 0
+                                      ? "۳۰ دقیقه زودتر"
+                                      : "۳۰ دقیقه دیرتر"
+                                }
+                                className="inline-flex size-6 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+                                disabled={move.isPending || !allowed}
+                                onClick={() => {
+                                  const next = new Date(
+                                    new Date(operation.start_at).getTime() + step * 60_000,
+                                  ).toISOString();
+                                  void run(() =>
+                                    move.mutateAsync({
+                                      planId: record.id,
+                                      operationId: operation.id,
+                                      startAt: next,
+                                    }),
+                                  );
+                                }}
+                              >
+                                {step < 0 ? (
+                                  <Minus className="size-3" />
+                                ) : (
+                                  <Plus className="size-3" />
+                                )}
+                              </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}

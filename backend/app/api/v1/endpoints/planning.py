@@ -7,7 +7,12 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.core.db import get_session
-from app.schemas.planning import PlanActionRequest, PlanGenerateRequest, ReplanRequest
+from app.schemas.planning import (
+    OperationMoveRequest,
+    PlanActionRequest,
+    PlanGenerateRequest,
+    ReplanRequest,
+)
 from app.services.planning_service import PlanningService
 
 router = APIRouter(prefix="/planning", tags=["planning"])
@@ -64,6 +69,16 @@ def replan(
     session: Session = Depends(get_session),
 ) -> dict:
     return PlanningService(session).replan(plan_id, payload)
+
+
+@router.patch("/plans/{plan_id}/operations/{operation_id}")
+def move_operation(
+    plan_id: UUID,
+    operation_id: UUID,
+    payload: OperationMoveRequest,
+    session: Session = Depends(get_session),
+) -> dict:
+    return PlanningService(session).move_operation(plan_id, operation_id, payload.start_at)
 
 
 @router.get("/plans/{plan_id}/compare")

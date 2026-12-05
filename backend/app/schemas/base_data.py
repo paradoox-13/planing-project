@@ -309,6 +309,7 @@ class TransactionCreate(InModel):
 class ShiftCreate(InModel):
     code: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=255)
+    line_id: UUID | None = None
     start_time: time
     end_time: time
     break_minutes: int = Field(default=0, ge=0, le=720)
