@@ -21,6 +21,7 @@ from app.models.catalog import (
     MoldMachineCompatibility,
     Product,
 )
+from app.models.enums import EquipmentType
 from app.models.inventory import InventoryLocation
 from app.models.routing import (
     OperationDependency,
@@ -28,6 +29,7 @@ from app.models.routing import (
     ProductRoute,
     RouteOperation,
 )
+from app.models.workforce import ShiftDefinition
 from app.repositories.base import CrudRepository, display_label
 from app.schemas.base_data import RouteOperationIn
 from app.services.base_data_specs import RESOURCE_SPECS, ResourceSpec, get_spec, spec_meta
@@ -40,6 +42,16 @@ UNIQUE_MESSAGES = {
     "uq_route_product_code": "این کد مسیر برای این محصول و نسخه قبلاً ثبت شده است.",
     "uq_route_op_sequence": "این ترتیب در همین مسیر قبلاً استفاده شده است.",
     "uq_balance_location_item": "برای این محل و قلم قبلاً مانده موجودی وجود دارد.",
+    "uq_availability_date_shift": "برای این تاریخ و شیفت قبلاً ظرفیت نیروی انسانی ثبت شده است.",
+}
+
+
+# SQLite نام index را در پیام خطا نمی‌آورد و فقط ستون‌ها را می‌گوید؛
+# بنابراین برای پیام دقیق، ستون‌های هر یکتایی هم نگه داشته می‌شود.
+UNIQUE_COLUMN_HINTS = {
+    "uq_availability_date_shift": ("operator_availability.work_date", "operator_availability.shift_id"),
+    "uq_mold_machine": ("mold_machine_compatibility.mold_id", "mold_machine_compatibility.machine_id"),
+    "uq_balance_location_item": ("inventory_balances.location_id", "inventory_balances.item_type"),
 }
 
 
@@ -51,6 +63,10 @@ def _constraint_name(error: IntegrityError) -> str | None:
     text = str(getattr(error, "orig", error))
     for candidate in UNIQUE_MESSAGES:
         if candidate in text:
+            return candidate
+    lowered = text.lower()
+    for candidate, columns in UNIQUE_COLUMN_HINTS.items():
+        if all(column in lowered for column in columns):
             return candidate
     if "UNIQUE" in text.upper():
         return "unique"
@@ -286,6 +302,41 @@ class BaseDataService:
 
         if spec.name == "orders":
             self._ensure(Product, data.get("product_id"), "محصول انتخاب‌شده یافت نشد.")
+
+        if spec.name == "operator-availability":
+            shift = self._ensure(
+                ShiftDefinition, data.get("shift_id"), "شیفت انتخاب‌شده یافت نشد."
+            )
+            if shift is not None and shift.operators_count > 0:
+                total = int(data.get("available_count") or 0) + int(data.get("absent_count") or 0)
+                if total > shift.operators_count:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            f"جمع حاضر و غایب ({total}) از تعداد اپراتور شیفت "
+                            f"({shift.operators_count}) بیشتر است."
+                        ),
+                    )
+
+        if spec.name == "maintenance":
+            if data.get("equipment_type") == EquipmentType.MACHINE:
+                self._ensure(Machine, data.get("machine_id"), "دستگاه انتخاب‌شده یافت نشد.")
+            else:
+                self._ensure(Mold, data.get("mold_id"), "قالب انتخاب‌شده یافت نشد.")
+
+        if spec.name == "setup-matrix":
+            if data.get("machine_id"):
+                self._ensure(Machine, data.get("machine_id"), "دستگاه انتخاب‌شده یافت نشد.")
+            for field_name, model, message in (
+                ("from_product_id", Product, "محصول مبدأ یافت نشد."),
+                ("to_product_id", Product, "محصول مقصد یافت نشد."),
+                ("from_mold_id", Mold, "قالب مبدأ یافت نشد."),
+                ("to_mold_id", Mold, "قالب مقصد یافت نشد."),
+                ("from_compound_id", Compound, "کامپاند مبدأ یافت نشد."),
+                ("to_compound_id", Compound, "کامپاند مقصد یافت نشد."),
+            ):
+                if data.get(field_name):
+                    self._ensure(model, data.get(field_name), message)
 
         if spec.name == "receipts":
             if data.get("location_id"):

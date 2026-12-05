@@ -17,7 +17,6 @@ import {
   LayoutList,
   Package,
   PackageSearch,
-  PlayCircle,
   Scale,
   Settings,
   SlidersHorizontal,
@@ -64,7 +63,14 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: "عملیات مسیر", href: "/base-data/route-operations", icon: GitBranch },
       { label: "روابط قطعات ورودی", href: "/base-data/inputs", icon: GitBranch },
       { label: "محل‌های نگهداری", href: "/base-data/locations", icon: Warehouse },
-      { label: "ماتریس تعویض", icon: Timer, disabled: true },
+      { label: "شیفت‌ها", href: "/base-data/shifts", icon: Users },
+      {
+        label: "ظرفیت نیروی انسانی",
+        href: "/base-data/operator-availability",
+        icon: UserCog,
+      },
+      { label: "تعمیرات و توقفات", href: "/base-data/maintenance", icon: AlertTriangle },
+      { label: "ماتریس تعویض", href: "/base-data/setup-matrix", icon: Timer },
       { label: "ورود داده از اکسل", href: "/imports", icon: FileSpreadsheet },
     ],
   },
@@ -79,7 +85,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     title: "برنامه‌ریزی",
     items: [
-      { label: "برنامه‌ریزی کل کارخانه", icon: CalendarRange, disabled: true },
+      { label: "برنامه‌ریزی کل کارخانه", href: "/planning", icon: CalendarRange },
       { label: "برنامه‌ریزی خط انتخابی", icon: CalendarDays, disabled: true },
       { label: "گانت برنامه تولید", icon: BarChart3, disabled: true },
       { label: "مقایسه نسخه‌ها", icon: GitBranch, disabled: true },
@@ -88,22 +94,25 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     title: "اجرای تولید",
     items: [
-      { label: "برنامه ابلاغ‌شده", icon: PlayCircle, disabled: true },
-      { label: "ثبت تولید و ضایعات", icon: ClipboardCheck, disabled: true },
+      { label: "ثبت تولید و ضایعات", href: "/execution", icon: ClipboardCheck },
     ],
   },
   {
     title: "ماشین‌آلات و نیروی انسانی",
     items: [
-      { label: "وضعیت تجهیزات", icon: Wrench, disabled: true },
-      { label: "تعمیرات و توقفات", icon: AlertTriangle, disabled: true },
-      { label: "شیفت‌ها و اپراتورها", icon: Users, disabled: true },
+      { label: "ظرفیت واقعی تولید", href: "/capacity", icon: CircleGauge },
+      { label: "وضعیت تجهیزات", href: "/base-data/machines", icon: Wrench },
+      {
+        label: "شیفت‌ها و اپراتورها",
+        href: "/base-data/operator-availability",
+        icon: Users,
+      },
     ],
   },
   {
     title: "گزارش‌ها و تنظیمات",
     items: [
-      { label: "گزارش‌های مدیریتی", icon: BarChart3, disabled: true },
+      { label: "گزارش‌های مدیریتی", href: "/reports", icon: BarChart3 },
       { label: "کاربران و دسترسی‌ها", icon: UserCog, disabled: true },
       { label: "تنظیمات سیستم", icon: Settings, disabled: true },
     ],

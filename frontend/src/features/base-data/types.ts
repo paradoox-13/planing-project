@@ -7,6 +7,7 @@ export type FieldType =
   | "select"
   | "date"
   | "datetime"
+  | "time"
   | "fk";
 
 export interface SelectOption {

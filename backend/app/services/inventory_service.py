@@ -12,7 +12,8 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.base import utcnow
@@ -26,9 +27,53 @@ from app.models.inventory import (
 from app.schemas.base_data import TransactionCreate
 
 
+def locked_balance_statement(
+    location_id: uuid.UUID,
+    item_type: ItemType,
+    product_id: uuid.UUID | None,
+    compound_id: uuid.UUID | None,
+) -> Select:
+    """مانده یک قلم در یک محل را با قفل ردیف می‌خواند.
+
+    بدون ``FOR UPDATE`` دو درخواست هم‌زمان می‌توانند موجودی یکسان را بخوانند و
+    هر دو بر مبنای مقدار قدیمی بنویسند (lost update). قفل ردیف این حالت را
+    سریال می‌کند؛ در SQLite این عبارت نادیده گرفته می‌شود و قفل نوشتن دیتابیس
+    همان کار را انجام می‌دهد.
+    """
+    query = select(InventoryBalance).where(
+        InventoryBalance.location_id == location_id,
+        InventoryBalance.item_type == item_type,
+    )
+    query = query.where(
+        InventoryBalance.product_id.is_(None)
+        if product_id is None
+        else InventoryBalance.product_id == product_id
+    )
+    query = query.where(
+        InventoryBalance.compound_id.is_(None)
+        if compound_id is None
+        else InventoryBalance.compound_id == compound_id
+    )
+    return query.with_for_update()
+
+
 class InventoryService:
     def __init__(self, session: Session) -> None:
         self.session = session
+
+    # ------------------------------------------------------------- قفل‌ها
+    def _lock_locations(self, location_ids: list[uuid.UUID]) -> None:
+        """قفل ردیف محل‌های درگیر، به ترتیب ثابت شناسه تا بن‌بست رخ ندهد.
+
+        قفل محل پیش از خواندن مانده گرفته می‌شود؛ بنابراین ساخت هم‌زمان مانده برای
+        یک (محل، قلم) هم سریال می‌شود، نه فقط به‌روزرسانی مانده موجود.
+        """
+        for location_id in sorted(set(location_ids), key=str):
+            self.session.execute(
+                select(InventoryLocation.id)
+                .where(InventoryLocation.id == location_id)
+                .with_for_update()
+            )
 
     # ------------------------------------------------------------- مانده
     def _balance(
@@ -42,17 +87,7 @@ class InventoryService:
         hold: Decimal = Decimal("0"),
         reserved: Decimal = Decimal("0"),
     ) -> InventoryBalance:
-        query = select(InventoryBalance).where(
-            InventoryBalance.location_id == location_id,
-            InventoryBalance.item_type == item_type,
-            InventoryBalance.product_id.is_(None)
-            if product_id is None
-            else InventoryBalance.product_id == product_id,
-        )
-        if compound_id is None:
-            query = query.where(InventoryBalance.compound_id.is_(None))
-        else:
-            query = query.where(InventoryBalance.compound_id == compound_id)
+        query = locked_balance_statement(location_id, item_type, product_id, compound_id)
 
         balance = self.session.scalars(query.limit(1)).first()
         if balance is None:
@@ -67,7 +102,20 @@ class InventoryService:
                 in_transit_quantity=Decimal("0"),
             )
             self.session.add(balance)
-            self.session.flush()
+            try:
+                # اگر درخواست دیگری هم‌زمان همین مانده را ساخته باشد، یکتایی
+                # (محل، قلم) جلوی رکورد تکراری را می‌گیرد؛ در آن حالت مانده
+                # ثبت‌شده توسط درخواست دیگر را با قفل می‌خوانیم.
+                with self.session.begin_nested():
+                    self.session.flush()
+            except IntegrityError:
+                self.session.expunge(balance)
+                balance = self.session.scalars(query.limit(1)).first()
+                if balance is None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="ثبت هم‌زمان موجودی ممکن نشد؛ دوباره تلاش کنید.",
+                    ) from None
 
         balance.physical_quantity = Decimal(balance.physical_quantity) + physical
         balance.quality_hold_quantity = Decimal(balance.quality_hold_quantity) + hold
@@ -104,6 +152,9 @@ class InventoryService:
                 raise HTTPException(status_code=422, detail="محل نگهداری انتخاب‌شده یافت نشد.")
 
         kind = payload.transaction_type
+
+        # قفل محل‌ها پیش از هر خواندن/نوشتن مانده؛ برای انتقال هر دو محل با هم.
+        self._lock_locations(location_ids)
 
         if kind == TransactionType.TRANSFER:
             self._balance(

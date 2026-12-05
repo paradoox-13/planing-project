@@ -46,6 +46,9 @@ class MaintenanceEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     reason: Mapped[str | None] = mapped_column(String(255))
     notes: Mapped[str | None] = mapped_column(Text)
 
+    machine: Mapped["Machine | None"] = relationship()  # noqa: F821
+    mold: Mapped["Mold | None"] = relationship()  # noqa: F821
+
     __table_args__ = (
         CheckConstraint(
             "(machine_id IS NOT NULL) OR (mold_id IS NOT NULL)", name="maintenance_requires_equipment"
@@ -85,6 +88,22 @@ class SetupMatrix(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     setup_minutes: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False)
     is_default: Mapped[bool] = mapped_column(default=False, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text)
+
+    machine: Mapped["Machine | None"] = relationship()  # noqa: F821
+    from_product: Mapped["Product | None"] = relationship(  # noqa: F821
+        foreign_keys=[from_product_id]
+    )
+    to_product: Mapped["Product | None"] = relationship(  # noqa: F821
+        foreign_keys=[to_product_id]
+    )
+    from_mold: Mapped["Mold | None"] = relationship(foreign_keys=[from_mold_id])  # noqa: F821
+    to_mold: Mapped["Mold | None"] = relationship(foreign_keys=[to_mold_id])  # noqa: F821
+    from_compound: Mapped["Compound | None"] = relationship(  # noqa: F821
+        foreign_keys=[from_compound_id]
+    )
+    to_compound: Mapped["Compound | None"] = relationship(  # noqa: F821
+        foreign_keys=[to_compound_id]
+    )
 
     __table_args__ = (
         CheckConstraint("setup_minutes >= 0", name="setup_minutes_non_negative"),

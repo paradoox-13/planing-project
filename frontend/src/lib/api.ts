@@ -102,10 +102,14 @@ export async function apiUpload<T>(path: string, file: File): Promise<T> {
 }
 
 /** دریافت فایل (قالب اکسل) و ذخیره در سیستم کاربر. */
-export async function apiDownload(path: string, fallbackName: string): Promise<void> {
+export async function apiDownload(
+  path: string,
+  fallbackName: string,
+  params?: Record<string, string | number | undefined | null>,
+): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(buildUrl(path), { cache: "no-store" });
+    response = await fetch(buildUrl(path, params), { cache: "no-store" });
   } catch {
     throw new ApiError("ارتباط با سرور برقرار نشد. اتصال شبکه را بررسی کنید.", 0);
   }

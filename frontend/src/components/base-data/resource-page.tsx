@@ -60,6 +60,13 @@ function cellValue(field: FieldMeta, row: RecordRow): ReactNode {
   if (field.type === "datetime") {
     return <span>{formatJalaliDateTime(value as string)}</span>;
   }
+  if (field.type === "time") {
+    return (
+      <span dir="ltr" className="inline-block">
+        {value ? String(value).slice(0, 5) : "—"}
+      </span>
+    );
+  }
   if (field.type === "number") {
     return <span>{value === null || value === undefined ? "—" : formatNumber(Number(value))}</span>;
   }

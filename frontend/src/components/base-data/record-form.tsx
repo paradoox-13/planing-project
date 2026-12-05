@@ -136,6 +136,17 @@ function FieldInput({
     );
   }
 
+  if (field.type === "time") {
+    return (
+      <input
+        type="time"
+        className={INPUT_CLASS}
+        value={typeof value === "string" ? value.slice(0, 5) : ""}
+        onChange={(event) => onChange(event.target.value || null)}
+      />
+    );
+  }
+
   if (field.type === "datetime") {
     return (
       <input
@@ -195,8 +206,9 @@ function buildPayload(spec: ResourceMeta, values: Record<string, unknown>): Reco
       payload[field.name] = raw === "" || raw === null ? null : raw;
       continue;
     }
-    if (field.type === "datetime") {
-      payload[field.name] = raw === "" || raw === null ? null : raw;
+    if (field.type === "datetime" || field.type === "time") {
+      const text = raw === "" || raw === null ? null : String(raw);
+      payload[field.name] = text && field.type === "time" ? text.padEnd(8, ":00") : text;
       continue;
     }
     payload[field.name] = raw === "" ? null : raw;

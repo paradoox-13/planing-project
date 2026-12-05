@@ -4,7 +4,7 @@
 همه مدل‌های ورودی `extra="forbid"` دارند تا فیلد ناشناس بی‌صدا پذیرفته نشود.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
@@ -13,14 +13,18 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models.enums import (
     DependencyType,
+    EquipmentType,
     InputRelationType,
     ItemType,
     LineType,
     LocationType,
     MachineStatus,
+    MaintenanceKind,
+    MaintenanceStatus,
     MoldStatus,
     OrderStatus,
     Priority,
+    SetupType,
     TransactionType,
 )
 
@@ -298,6 +302,118 @@ class TransactionCreate(InModel):
             self.from_location_id or self.to_location_id
         ):
             raise ValueError("برای اصلاح موجودی، محل کاهش یا افزایش باید مشخص شود.")
+        return self
+
+
+# --------------------------------------------------------------- شیفت و نیروی انسانی
+class ShiftCreate(InModel):
+    code: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=255)
+    start_time: time
+    end_time: time
+    break_minutes: int = Field(default=0, ge=0, le=720)
+    working_days: str = Field(default="0,1,2,3,4,5,6", max_length=32)
+    operators_count: int = Field(default=0, ge=0, le=5000)
+    group_name: str | None = Field(default=None, max_length=64)
+    is_active: bool = True
+    notes: str | None = None
+
+    @model_validator(mode="after")
+    def _normalise_working_days(self) -> "ShiftCreate":
+        raw = [part.strip() for part in self.working_days.split(",") if part.strip()]
+        days: list[int] = []
+        for part in raw:
+            if not part.isdigit() or not 0 <= int(part) <= 6:
+                raise ValueError("روزهای کاری باید اعداد ۰ تا ۶ و با کاما جدا شوند.")
+            days.append(int(part))
+        if not days:
+            raise ValueError("حداقل یک روز کاری برای شیفت باید انتخاب شود.")
+        self.working_days = ",".join(str(day) for day in sorted(set(days)))
+        return self
+
+    @model_validator(mode="after")
+    def _shift_length(self) -> "ShiftCreate":
+        start = self.start_time.hour * 60 + self.start_time.minute
+        end = self.end_time.hour * 60 + self.end_time.minute
+        length = (end - start) % 1440 or 1440
+        if length <= self.break_minutes:
+            raise ValueError("زمان استراحت از طول شیفت بیشتر است.")
+        return self
+
+
+class AvailabilityCreate(InModel):
+    work_date: date
+    shift_id: UUID
+    available_count: int = Field(default=0, ge=0, le=5000)
+    absent_count: int = Field(default=0, ge=0, le=5000)
+    note: str | None = None
+
+
+# --------------------------------------------------------------- تعمیرات
+class MaintenanceCreate(InModel):
+    equipment_type: EquipmentType
+    machine_id: UUID | None = None
+    mold_id: UUID | None = None
+    kind: MaintenanceKind = MaintenanceKind.UNPLANNED
+    status: MaintenanceStatus = MaintenanceStatus.OPEN
+    starts_at: datetime
+    ends_at: datetime | None = None
+    estimated_end_at: datetime | None = None
+    reason: str | None = Field(default=None, max_length=255)
+    notes: str | None = None
+
+    @model_validator(mode="after")
+    def _equipment_matches(self) -> "MaintenanceCreate":
+        if self.equipment_type == EquipmentType.MACHINE:
+            if self.machine_id is None:
+                raise ValueError("برای توقفات دستگاه، انتخاب دستگاه الزامی است.")
+            if self.mold_id is not None:
+                raise ValueError("وقتی نوع تجهیز «دستگاه» است، قالب نباید انتخاب شود.")
+        else:
+            if self.mold_id is None:
+                raise ValueError("برای توقفات قالب، انتخاب قالب الزامی است.")
+            if self.machine_id is not None:
+                raise ValueError("وقتی نوع تجهیز «قالب» است، دستگاه نباید انتخاب شود.")
+        if self.ends_at is not None and self.ends_at <= self.starts_at:
+            raise ValueError("زمان پایان تعمیر باید پس از زمان شروع باشد.")
+        if self.estimated_end_at is not None and self.estimated_end_at <= self.starts_at:
+            raise ValueError("زمان پایان برآوردی باید پس از زمان شروع باشد.")
+        return self
+
+
+# --------------------------------------------------------------- ماتریس تعویض
+class SetupMatrixCreate(InModel):
+    machine_id: UUID | None = None
+    from_product_id: UUID | None = None
+    to_product_id: UUID | None = None
+    from_mold_id: UUID | None = None
+    to_mold_id: UUID | None = None
+    from_compound_id: UUID | None = None
+    to_compound_id: UUID | None = None
+    setup_type: SetupType = SetupType.PRODUCT_CHANGE
+    setup_minutes: Decimal = Field(default=Decimal("0"), ge=0, le=10_000)
+    is_default: bool = False
+    notes: str | None = None
+
+    @model_validator(mode="after")
+    def _change_has_target(self) -> "SetupMatrixCreate":
+        if self.setup_type == SetupType.NONE and self.setup_minutes != 0:
+            raise ValueError("برای تعویض نوع «بدون تعویض»، زمان باید صفر باشد.")
+        has_pairs = any(
+            pair is not None
+            for pair in (
+                self.from_product_id,
+                self.to_product_id,
+                self.from_mold_id,
+                self.to_mold_id,
+                self.from_compound_id,
+                self.to_compound_id,
+            )
+        )
+        if not has_pairs and not self.is_default:
+            raise ValueError(
+                "هر قاعده تعویض باید حداقل یک جفت مبدأ/مقصد داشته باشد یا «پیش‌فرض» باشد."
+            )
         return self
 
 

@@ -27,7 +27,9 @@ from app.models.inventory import (
     InventoryTransaction,
     MaterialReceipt,
 )
+from app.models.maintenance import MaintenanceEvent, SetupMatrix
 from app.models.orders import ProductionOrder
+from app.models.workforce import OperatorAvailability, ShiftDefinition
 from app.models.routing import (
     OperationDependency,
     OperationInput,
@@ -135,6 +137,33 @@ CONSUMPTION_BASE_OPTIONS = (
     ("per_batch", "به ازای هر بچ"),
 )
 
+EQUIPMENT_TYPE_OPTIONS = (
+    ("machine", "دستگاه/پرس"),
+    ("mold", "قالب"),
+)
+
+MAINTENANCE_KIND_OPTIONS = (
+    ("planned", "برنامه‌ریزی‌شده"),
+    ("unplanned", "خرابی پیش‌بینی‌نشده"),
+    ("shortage", "کمبود قطعه/ابزار"),
+)
+
+MAINTENANCE_STATUS_OPTIONS = (
+    ("open", "باز"),
+    ("in_progress", "در حال تعمیر"),
+    ("done", "پایان‌یافته"),
+    ("cancelled", "لغوشده"),
+)
+
+SETUP_TYPE_OPTIONS = (
+    ("none", "بدون تعویض"),
+    ("product_change", "تعویض محصول"),
+    ("mold_change", "تعویض قالب"),
+    ("compound_change", "تعویض کامپاند"),
+    ("tool_change", "تعویض ابزار"),
+    ("full", "تعویض کامل"),
+)
+
 
 # --------------------------------------------------------------- ساختار
 @dataclass(frozen=True)
@@ -209,6 +238,10 @@ def _date(name: str, label: str, **kwargs: Any) -> FieldMeta:
 
 def _datetime(name: str, label: str, **kwargs: Any) -> FieldMeta:
     return FieldMeta(name=name, label=label, type="datetime", **kwargs)
+
+
+def _time(name: str, label: str, **kwargs: Any) -> FieldMeta:
+    return FieldMeta(name=name, label=label, type="time", **kwargs)
 
 
 # --------------------------------------------------------------- موجودیت‌ها
@@ -637,6 +670,116 @@ IMPORT_BATCHES = ResourceSpec(
 )
 
 
+SHIFTS = ResourceSpec(
+    name="shifts",
+    label="شیفت‌ها",
+    singular="شیفت",
+    model=ShiftDefinition,
+    create=schemas.ShiftCreate,
+    description=(
+        "الگوی شیفت‌های کارخانه با ساعت شروع/پایان، استراحت، روزهای کاری و تعداد اپراتور."
+    ),
+    search_fields=("code", "name", "group_name"),
+    filters=("is_active", "group_name"),
+    fields=(
+        _text("code", "کد", required=True, placeholder="S-MORNING"),
+        _text("name", "نام", required=True),
+        _time("start_time", "ساعت شروع", required=True),
+        _time("end_time", "ساعت پایان", required=True, help_text="شیفت شب می‌تواند از ۲۲ به ۶ روز بعد باشد."),
+        _num("break_minutes", "استراحت (دقیقه)"),
+        _text("working_days", "روزهای کاری", help_text="اعداد ۰ (دوشنبه) تا ۶ (یکشنبه) با کاما"),
+        _num("operators_count", "تعداد اپراتور"),
+        _text("group_name", "گروه شیفت"),
+        _bool("is_active", "فعال"),
+        _text("notes", "توضیحات", type="textarea", in_list=False),
+    ),
+)
+
+AVAILABILITY = ResourceSpec(
+    name="operator-availability",
+    label="ظرفیت نیروی انسانی",
+    singular="ظرفیت روزانه شیفت",
+    model=OperatorAvailability,
+    create=schemas.AvailabilityCreate,
+    description=(
+        "تعداد اپراتور حاضر و غایب در هر تاریخ و شیفت؛ مبنای محدودیت نیروی انسانی در ظرفیت واقعی."
+    ),
+    search_fields=(),
+    filters=("shift_id", "work_date"),
+    relations={"shift_id": "shift"},
+    order_field="work_date",
+    fields=(
+        _date("work_date", "تاریخ", required=True),
+        _fk("shift_id", "شیفت", "shifts", required=True),
+        _num("available_count", "حاضر"),
+        _num("absent_count", "غایب"),
+        _text("note", "یادداشت", type="textarea", in_list=False),
+    ),
+)
+
+MAINTENANCE = ResourceSpec(
+    name="maintenance",
+    label="تعمیرات و توقفات",
+    singular="رکورد تعمیر",
+    model=MaintenanceEvent,
+    create=schemas.MaintenanceCreate,
+    description=(
+        "توقفات برنامه‌ریزی‌شده و خرابی دستگاه/قالب؛ زمان آن‌ها از ظرفیت واقعی کسر می‌شود."
+    ),
+    search_fields=("reason",),
+    filters=("equipment_type", "kind", "status", "machine_id", "mold_id"),
+    relations={"machine_id": "machine", "mold_id": "mold"},
+    order_field="starts_at",
+    fields=(
+        _select("equipment_type", "نوع تجهیز", EQUIPMENT_TYPE_OPTIONS, required=True),
+        _fk("machine_id", "دستگاه", "machines"),
+        _fk("mold_id", "قالب", "molds"),
+        _select("kind", "نوع توقف", MAINTENANCE_KIND_OPTIONS),
+        _select("status", "وضعیت", MAINTENANCE_STATUS_OPTIONS),
+        _datetime("starts_at", "شروع", required=True),
+        _datetime("ends_at", "پایان واقعی"),
+        _datetime("estimated_end_at", "پایان برآوردی"),
+        _text("reason", "علت", required=True),
+        _text("notes", "توضیحات", type="textarea", in_list=False),
+    ),
+)
+
+SETUP_MATRIX = ResourceSpec(
+    name="setup-matrix",
+    label="ماتریس تعویض",
+    singular="قاعده تعویض",
+    model=SetupMatrix,
+    create=schemas.SetupMatrixCreate,
+    description=(
+        "زمان تعویض برای هر انتقال (محصول، قالب، کامپاند) روی هر دستگاه؛ مبنای زمان‌بندی واقعی."
+    ),
+    search_fields=(),
+    filters=("machine_id", "setup_type", "is_default", "to_product_id"),
+    relations={
+        "machine_id": "machine",
+        "from_product_id": "from_product",
+        "to_product_id": "to_product",
+        "from_mold_id": "from_mold",
+        "to_mold_id": "to_mold",
+        "from_compound_id": "from_compound",
+        "to_compound_id": "to_compound",
+    },
+    fields=(
+        _fk("machine_id", "دستگاه", "machines", help_text="خالی یعنی قاعده عمومی همه دستگاه‌ها"),
+        _fk("from_product_id", "از محصول", "products"),
+        _fk("to_product_id", "به محصول", "products"),
+        _fk("from_mold_id", "از قالب", "molds", in_list=False),
+        _fk("to_mold_id", "به قالب", "molds", in_list=False),
+        _fk("from_compound_id", "از کامپاند", "compounds", in_list=False),
+        _fk("to_compound_id", "به کامپاند", "compounds", in_list=False),
+        _select("setup_type", "نوع تعویض", SETUP_TYPE_OPTIONS),
+        _dec("setup_minutes", "زمان تعویض (دقیقه)", required=True),
+        _bool("is_default", "قاعده پیش‌فرض دستگاه"),
+        _text("notes", "توضیحات", type="textarea", in_list=False),
+    ),
+)
+
+
 RESOURCE_SPECS: dict[str, ResourceSpec] = {
     spec.name: spec
     for spec in (
@@ -653,6 +796,10 @@ RESOURCE_SPECS: dict[str, ResourceSpec] = {
         OPERATIONS,
         DEPENDENCIES,
         INPUTS,
+        SHIFTS,
+        AVAILABILITY,
+        MAINTENANCE,
+        SETUP_MATRIX,
         LOCATIONS,
         BALANCES,
         TRANSACTIONS,
